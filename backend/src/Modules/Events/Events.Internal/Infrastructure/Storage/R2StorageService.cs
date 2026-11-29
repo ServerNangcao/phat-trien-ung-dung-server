@@ -1,3 +1,4 @@
+using System.Net;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Microsoft.Extensions.Options;
@@ -68,6 +69,33 @@ internal sealed class R2StorageService : IR2StorageService
         };
 
         return await Task.FromResult(_s3Client.GetPreSignedURL(request));
+    }
+
+    public async Task<StoredObjectMetadata?> GetObjectMetadataAsync(
+        string objectKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (_fileStorage is not null)
+            return await _fileStorage.GetObjectMetadataAsync(objectKey, cancellationToken);
+
+        if (_s3Client is null || _options is null)
+            throw new InvalidOperationException("Chưa cấu hình dịch vụ lưu trữ.");
+
+        try
+        {
+            var response = await _s3Client.GetObjectMetadataAsync(
+                _options.BucketName,
+                objectKey,
+                cancellationToken);
+
+            return new StoredObjectMetadata(
+                response.ContentLength,
+                response.Headers.ContentType);
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
     }
 
     public async Task DeleteObjectAsync(string objectKey, CancellationToken cancellationToken = default)

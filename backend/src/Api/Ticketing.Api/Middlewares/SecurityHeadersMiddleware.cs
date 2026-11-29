@@ -33,6 +33,8 @@ public sealed class SecurityHeadersMiddleware
         headers["X-Frame-Options"] = "DENY";
         headers["X-XSS-Protection"] = "0";
         headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+        headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'";
+        headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()";
 
         if (context.Request.IsHttps)
         {

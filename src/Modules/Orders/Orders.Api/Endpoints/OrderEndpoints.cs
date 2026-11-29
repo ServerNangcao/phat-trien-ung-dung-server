@@ -243,6 +243,12 @@ internal static class CsvBuilder
 
     private static string EscapeCell(string value)
     {
+        if (!string.IsNullOrEmpty(value) &&
+            (value[0] is '=' or '+' or '-' or '@' or '\t' or '\r'))
+        {
+            value = "'" + value;
+        }
+
         if (value.Contains('"') || value.Contains(',') || value.Contains('\n') || value.Contains('\r'))
             return "\"" + value.Replace("\"", "\"\"") + "\"";
         return value;

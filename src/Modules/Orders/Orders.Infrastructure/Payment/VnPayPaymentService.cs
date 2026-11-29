@@ -94,8 +94,25 @@ public sealed class VnPayPaymentService
     /// </summary>
     public bool VerifyCallbackSignature(Dictionary<string, string?> callbackData, string secureHash)
     {
+        if (string.IsNullOrWhiteSpace(secureHash))
+        {
+            return false;
+        }
+
+        if (callbackData.TryGetValue("vnp_TmnCode", out var tmnCode) &&
+            !string.IsNullOrEmpty(tmnCode) &&
+            !string.Equals(tmnCode, _options.TmnCode, StringComparison.Ordinal))
+        {
+            _logger.LogWarning("VNPay callback TmnCode mismatch");
+            return false;
+        }
+
         var sortedData = callbackData
-            .Where(kvp => kvp.Key != "vnp_SecureHash" && !string.IsNullOrEmpty(kvp.Value))
+            .Where(kvp =>
+                kvp.Key.StartsWith("vnp_", StringComparison.Ordinal) &&
+                kvp.Key != "vnp_SecureHash" &&
+                kvp.Key != "vnp_SecureHashType" &&
+                !string.IsNullOrEmpty(kvp.Value))
             .OrderBy(kvp => kvp.Key)
             .Select(kvp => $"{kvp.Key}={EncodeVnpayValue(kvp.Value!)}");
 

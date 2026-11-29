@@ -173,10 +173,38 @@ internal sealed class JwtTokenService
         var (newAccessToken, expiresAt) = await GenerateAccessTokenAsync(user);
         var (newRefreshToken, newRawRefreshToken) = CreateRefreshToken(user.Id);
 
-        // Thu hồi token cũ (Rotation) và thêm token mới nguyên tử trong 1 SaveChanges
-        existingToken.Revoke(newRefreshToken.Id);
-        _dbContext.RefreshTokens.Add(newRefreshToken);
-        await _dbContext.SaveChangesAsync();
+        if (_dbContext.Database.IsRelational())
+        {
+            var now = DateTime.UtcNow;
+            await using var tx = await _dbContext.Database.BeginTransactionAsync();
+            var rowsUpdated = await _dbContext.RefreshTokens
+                .Where(x => x.Id == existingToken.Id && x.RevokedAt == null)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.RevokedAt, now)
+                    .SetProperty(x => x.ReplacedByTokenId, newRefreshToken.Id)
+                    .SetProperty(x => x.UpdatedAt, now));
+
+            if (rowsUpdated != 1)
+            {
+                await tx.RollbackAsync();
+                _logger.LogWarning(
+                    "Concurrent reuse of refresh token detected for user {UserId}. Revoking all tokens.",
+                    existingToken.UserId);
+                await RevokeAllRefreshTokensAsync(existingToken.UserId);
+                return null;
+            }
+
+            _dbContext.RefreshTokens.Add(newRefreshToken);
+            await _dbContext.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
+        else
+        {
+            // Thu hồi token cũ (Rotation) và thêm token mới nguyên tử trong 1 SaveChanges
+            existingToken.Revoke(newRefreshToken.Id);
+            _dbContext.RefreshTokens.Add(newRefreshToken);
+            await _dbContext.SaveChangesAsync();
+        }
 
         var roles = await _userManager.GetRolesAsync(user);
 
@@ -191,7 +219,30 @@ internal sealed class JwtTokenService
     }
 
     /// <summary>
-    /// Thu hồi toàn bộ Refresh Token của user (dùng khi đổi mật khẩu, logout).
+    /// Thu hồi một Refresh Token cụ thể (dùng khi logout).
+    /// </summary>
+    public async Task RevokeRefreshTokenAsync(string? rawRefreshToken)
+    {
+        if (string.IsNullOrWhiteSpace(rawRefreshToken))
+        {
+            return;
+        }
+
+        var tokenHash = HashToken(rawRefreshToken);
+        var existingToken = await _dbContext.RefreshTokens
+            .FirstOrDefaultAsync(x => x.TokenHash == tokenHash && x.RevokedAt == null);
+
+        if (existingToken is null)
+        {
+            return;
+        }
+
+        existingToken.Revoke();
+        await _dbContext.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Thu hồi toàn bộ Refresh Token của user (dùng khi đổi mật khẩu, khóa tài khoản, đổi quyền).
     /// </summary>
     public async Task RevokeAllRefreshTokensAsync(Guid userId)
     {

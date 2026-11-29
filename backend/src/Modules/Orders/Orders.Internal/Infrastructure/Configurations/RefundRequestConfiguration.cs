@@ -44,6 +44,11 @@ internal sealed class RefundRequestConfiguration : IEntityTypeConfiguration<Refu
 
         builder.HasIndex(x => x.Status)
             .HasDatabaseName("ix_refunds_status");
+
+        builder.HasIndex(x => x.OrderId)
+            .IsUnique()
+            .HasFilter("\"Status\" IN ('Pending', 'Approved', 'Refunded')")
+            .HasDatabaseName("ix_refunds_active_order_unique");
     }
 }
 

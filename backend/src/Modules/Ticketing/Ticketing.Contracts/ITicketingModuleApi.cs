@@ -132,6 +132,15 @@ public interface ITicketingModuleApi
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Xác nhận nguyên tử lượt giữ vé (Active/PaymentPending -> Confirmed) khi chưa hết hạn.
+    /// Trả về false nếu lượt giữ vé không tồn tại, sai chủ sở hữu, đã hủy hoặc đã hết hạn.
+    /// </summary>
+    Task<bool> ConfirmReservationAsync(
+        Guid id,
+        Guid customerId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Hủy lượt giữ vé và hoàn trả tồn kho.
     /// </summary>
     Task ReleaseAsync(

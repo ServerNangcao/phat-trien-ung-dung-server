@@ -124,16 +124,18 @@ public static class EventsModule
         });
 
         // GET /api/events/{id}
-        events.MapGet("/{id:guid}", async (Guid id, GetEventHandler handler, CancellationToken ct) =>
+        events.MapGet("/{id:guid}", async (Guid id, HttpContext ctx, GetEventHandler handler, CancellationToken ct) =>
         {
-            var result = await handler.HandleAsync(id, ct);
+            Guid? currentUserId = TryGetOrganizerId(ctx, out var uid) ? uid : null;
+            var result = await handler.HandleAsync(id, currentUserId, IsAdmin(ctx), ct);
             return result.ToHttpResult();
         });
 
         // GET /api/events/slug/{slug}
-        events.MapGet("/slug/{slug}", async (string slug, GetEventHandler handler, CancellationToken ct) =>
+        events.MapGet("/slug/{slug}", async (string slug, HttpContext ctx, GetEventHandler handler, CancellationToken ct) =>
         {
-            var result = await handler.HandleBySlugAsync(slug, ct);
+            Guid? currentUserId = TryGetOrganizerId(ctx, out var uid) ? uid : null;
+            var result = await handler.HandleBySlugAsync(slug, currentUserId, IsAdmin(ctx), ct);
             return result.ToHttpResult();
         });
 

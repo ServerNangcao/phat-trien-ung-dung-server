@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Ticketing.Infrastructure.Core.Storage;
 using Ticketing.Internal.Api;
 using Ticketing.Internal.Application;
 using Ticketing.Internal.Domain;
@@ -343,6 +344,9 @@ public sealed class EventsModuleApiAndTicketsTests : IDisposable
         public Task<string> GeneratePresignedGetUrlAsync(string objectKey, int expiresInMinutes = 60, CancellationToken cancellationToken = default) =>
             Task.FromResult(presignedUrl);
 
+        public Task<StoredObjectMetadata?> GetObjectMetadataAsync(string objectKey, CancellationToken cancellationToken = default) =>
+            Task.FromResult<StoredObjectMetadata?>(new StoredObjectMetadata(1024, "image/jpeg"));
+
         public Task DeleteObjectAsync(string objectKey, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
     }
@@ -353,6 +357,9 @@ public sealed class EventsModuleApiAndTicketsTests : IDisposable
             throw new InvalidOperationException("Storage not configured.");
 
         public Task<string> GeneratePresignedGetUrlAsync(string objectKey, int expiresInMinutes = 60, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Storage not configured.");
+
+        public Task<StoredObjectMetadata?> GetObjectMetadataAsync(string objectKey, CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException("Storage not configured.");
 
         public Task DeleteObjectAsync(string objectKey, CancellationToken cancellationToken = default) =>

@@ -125,25 +125,52 @@ public sealed class OutboxWorker : BackgroundService
         IServiceProvider serviceProvider,
         CancellationToken cancellationToken)
     {
-        // Dùng raw SQL với FOR UPDATE SKIP LOCKED cho Postgres
-        // để nhiều instance không xử lý trùng event
-        var sql = $"""
-            SELECT * FROM "{dbContext.Schema}"."OutboxMessages"
-            WHERE "ProcessedAt" IS NULL
-            ORDER BY "CreatedAt"
-            LIMIT {_options.BatchSize}
-            FOR UPDATE SKIP LOCKED
-            """;
+        if (dbContext.Database.IsRelational())
+        {
+            await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+            var sql = $"""
+                SELECT * FROM "{dbContext.Schema}"."OutboxMessages"
+                WHERE "ProcessedAt" IS NULL
+                ORDER BY "CreatedAt"
+                LIMIT {_options.BatchSize}
+                FOR UPDATE SKIP LOCKED
+                """;
 
-        var messages = await dbContext.OutboxMessages
-            .FromSqlRaw(sql)
+            var messages = await dbContext.OutboxMessages
+                .FromSqlRaw(sql)
+                .ToListAsync(cancellationToken);
+
+            if (messages.Count == 0)
+            {
+                await tx.RollbackAsync(cancellationToken);
+                return;
+            }
+
+            await DispatchBatchAsync(dbContext, messages, serviceProvider, cancellationToken);
+            await tx.CommitAsync(cancellationToken);
+            return;
+        }
+
+        var inMemoryMessages = await dbContext.OutboxMessages
+            .Where(m => m.ProcessedAt == null)
+            .OrderBy(m => m.CreatedAt)
+            .Take(_options.BatchSize)
             .ToListAsync(cancellationToken);
 
-        if (messages.Count == 0)
+        if (inMemoryMessages.Count == 0)
         {
             return;
         }
 
+        await DispatchBatchAsync(dbContext, inMemoryMessages, serviceProvider, cancellationToken);
+    }
+
+    private async Task DispatchBatchAsync(
+        BaseDbContext dbContext,
+        List<OutboxMessage> messages,
+        IServiceProvider serviceProvider,
+        CancellationToken cancellationToken)
+    {
         _logger.LogDebug("Processing {Count} outbox messages from schema '{Schema}'",
             messages.Count, dbContext.Schema);
 

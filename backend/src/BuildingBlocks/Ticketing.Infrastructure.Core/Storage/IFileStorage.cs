@@ -1,6 +1,11 @@
 namespace Ticketing.Infrastructure.Core.Storage;
 
 /// <summary>
+/// Metadata của đối tượng đang lưu trên S3/R2.
+/// </summary>
+public sealed record StoredObjectMetadata(long ContentLength, string? ContentType);
+
+/// <summary>
 /// Trừu tượng hóa dịch vụ lưu trữ file (S3-compatible: MinIO, Cloudflare R2, AWS S3).
 /// Dùng chung cho toàn bộ các module (Events ảnh bìa, Ticketing QR vé, Identity avatar...).
 /// </summary>
@@ -21,6 +26,14 @@ public interface IFileStorage
     Task<string> GeneratePresignedGetUrlAsync(
         string objectKey,
         int expiresInMinutes = 60,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lấy metadata (kích thước, Content-Type) của đối tượng để xác thực sau khi upload.
+    /// Trả về null nếu đối tượng không tồn tại.
+    /// </summary>
+    Task<StoredObjectMetadata?> GetObjectMetadataAsync(
+        string objectKey,
         CancellationToken cancellationToken = default);
 
     /// <summary>

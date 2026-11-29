@@ -522,6 +522,9 @@ public class EventsLifecycleTests : IDisposable
         public Task MarkPaymentPendingAsync(Guid id, Guid customerId, CancellationToken cancellationToken = default) =>
             throw new NotImplementedException();
 
+        public Task<bool> ConfirmReservationAsync(Guid id, Guid customerId, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+
         public Task ReleaseAsync(Guid id, Guid customerId, CancellationToken cancellationToken = default) =>
             throw new NotImplementedException();
 

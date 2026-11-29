@@ -1,3 +1,4 @@
+using System.Net;
 using System.Threading.RateLimiting;
 using Identity.Internal.Api;
 using Events.Internal.Api;
@@ -36,31 +37,64 @@ builder.Services.AddRateLimiter(options =>
         }, cancellationToken);
     };
 
-    options.AddPolicy("auth-password-reset", httpContext =>
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
     {
         var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         return RateLimitPartition.GetFixedWindowLimiter(
             remoteIp,
             _ => new FixedWindowRateLimiterOptions
             {
-                PermitLimit = 10,
+                PermitLimit = 200,
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0
             });
     });
+
+    static void AddIpFixedPolicy(RateLimiterOptions rateLimiterOptions, string name, int permitLimit)
+    {
+        rateLimiterOptions.AddPolicy(name, httpContext =>
+        {
+            var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            return RateLimitPartition.GetFixedWindowLimiter(
+                remoteIp,
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = permitLimit,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0
+                });
+        });
+    }
+
+    AddIpFixedPolicy(options, "auth-password-reset", 10);
+    AddIpFixedPolicy(options, "auth-login", 10);
+    AddIpFixedPolicy(options, "auth-register", 5);
+    AddIpFixedPolicy(options, "auth-refresh", 20);
+    AddIpFixedPolicy(options, "orders-checkout", 20);
 });
+
+var configuredOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+var allowedOrigins = new HashSet<string>(
+    configuredOrigins.Where(o => !string.IsNullOrWhiteSpace(o)),
+    StringComparer.OrdinalIgnoreCase);
+
+if (allowedOrigins.Count == 0)
+{
+    allowedOrigins.Add("https://sukienbanve.id.vn");
+}
+
+if (builder.Environment.IsDevelopment())
+{
+    allowedOrigins.Add("http://localhost:5173");
+    allowedOrigins.Add("http://127.0.0.1:5173");
+    allowedOrigins.Add("http://localhost:3000");
+}
 
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
-        policy.WithOrigins(
-                  "http://localhost:5173",
-                  "http://127.0.0.1:5173",
-                  "http://localhost:3000",
-                  "https://sukienbanve.id.vn",
-                  "https://api.sukienbanve.id.vn")
-              .SetIsOriginAllowedToAllowWildcardSubdomains()
+        policy.WithOrigins(allowedOrigins.ToArray())
               .AllowAnyHeader()
               .AllowAnyMethod()
               .AllowCredentials();
@@ -87,8 +121,22 @@ var forwardedHeadersOptions = new ForwardedHeadersOptions
 {
     ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
 };
-forwardedHeadersOptions.KnownIPNetworks.Clear();
-forwardedHeadersOptions.KnownProxies.Clear();
+if (builder.Configuration.GetValue<bool>("ReverseProxy:TrustAllProxies"))
+{
+    forwardedHeadersOptions.KnownIPNetworks.Clear();
+    forwardedHeadersOptions.KnownProxies.Clear();
+}
+else
+{
+    var knownProxies = builder.Configuration.GetSection("ReverseProxy:KnownProxies").Get<string[]>() ?? [];
+    foreach (var proxyIp in knownProxies)
+    {
+        if (IPAddress.TryParse(proxyIp, out var ip))
+        {
+            forwardedHeadersOptions.KnownProxies.Add(ip);
+        }
+    }
+}
 app.UseForwardedHeaders(forwardedHeadersOptions);
 
 app.UseSecurityHeaders();

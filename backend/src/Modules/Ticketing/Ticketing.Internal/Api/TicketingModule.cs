@@ -306,7 +306,7 @@ public static class TicketingModule
             return Results.NotFound(new { error = "Sự kiện không tồn tại." });
         }
 
-        if (!isAdmin && ev.OrganizerId != Guid.Empty && ev.OrganizerId != organizerId)
+        if (!isAdmin && (ev.OrganizerId == Guid.Empty || ev.OrganizerId != organizerId))
         {
             return Results.Forbid();
         }
@@ -322,10 +322,12 @@ public static class TicketingModule
         }
 
         if (string.IsNullOrWhiteSpace(request.Name) ||
+            request.Name.Trim().Length > 200 ||
             request.Price < 0 ||
             request.TotalQuantity <= 0 ||
             request.MaxPerOrder <= 0 ||
-            request.MaxPerOrder > request.TotalQuantity)
+            request.MaxPerOrder > request.TotalQuantity ||
+            (request.SaleStartsAt.HasValue && request.SaleEndsAt.HasValue && request.SaleEndsAt <= request.SaleStartsAt))
         {
             return Results.BadRequest(new { error = "Dữ liệu hạng vé không hợp lệ." });
         }

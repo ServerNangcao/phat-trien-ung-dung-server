@@ -11,4 +11,5 @@ internal sealed class PasswordResetOptions
     public int MaxAttempts { get; set; } = 5;
     public int ResendCooldownSeconds { get; set; } = 60;
     public bool ExposeDevOtpInResponse { get; set; }
+    public string? HmacSecret { get; set; }
 }

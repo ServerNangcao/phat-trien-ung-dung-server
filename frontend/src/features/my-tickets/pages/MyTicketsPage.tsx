@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Check, RotateCcw, Ticket, TicketCheck, X } from "lucide-react";
+import { getAccessToken } from "../../../api/client";
 import { ticketingApi } from "../../../api/service";
 import type { MyRefundRequestItem, PurchasedTicket } from "../../../api/types";
 import { Notice } from "../../../components/common/Notice";
@@ -10,9 +11,7 @@ import { DigitalTicketCard } from "../components/DigitalTicketCard";
 
 export function MyTicketsPage() {
   const queryClient = useQueryClient();
-  const hasToken = Boolean(
-    localStorage.getItem("ticketing.accessToken") || localStorage.getItem("ticketing.user"),
-  );
+  const hasToken = Boolean(getAccessToken() || localStorage.getItem("ticketing.user"));
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ["tickets"],

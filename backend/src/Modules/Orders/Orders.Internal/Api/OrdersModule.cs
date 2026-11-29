@@ -18,8 +18,7 @@ internal sealed record CheckoutOrderRequest(
     Guid ReservationId,
     string? Name = null,
     string? Email = null,
-    string? Phone = null,
-    Guid? CustomerId = null);
+    string? Phone = null);
 
 internal sealed record CreateRefundBody(
     Guid OrderId,
@@ -51,100 +50,31 @@ public static class OrdersModule
     {
         var group = app.MapGroup("/api/orders");
 
-        group.MapPost("/", async (
-            HttpContext context,
-            CheckoutOrderRequest request,
-            OrdersDbContext db,
-            ITicketingModuleApi ticketingApi,
-            IEventsModuleApi eventsApi,
-            CancellationToken ct) =>
-        {
-            var existingOrder = await db.Orders.FirstOrDefaultAsync(o => o.ReservationId == request.ReservationId, ct);
-            if (existingOrder is not null)
-            {
-                return Results.Ok(new
-                {
-                    orderId = existingOrder.Id,
-                    reservationId = existingOrder.ReservationId,
-                    totalAmount = existingOrder.TotalAmount,
-                    status = existingOrder.Status,
-                    paymentUrl = $"/payment/return?status=success&order={existingOrder.Id}"
-                });
-            }
+        // Bước 1: Tạo đơn hàng ở trạng thái Pending từ lượt giữ vé hợp lệ (yêu cầu đăng nhập)
+        group.MapPost("/", CreateOrderAsync)
+            .WithName("CreateOrder")
+            .WithTags("Orders")
+            .RequireAuthorization()
+            .RequireRateLimiting("orders-checkout");
 
-            var reservation = await ticketingApi.GetReservationAsync(request.ReservationId, ct);
-            if (reservation is null)
-            {
-                return Results.BadRequest(new { error = "Không tìm thấy lượt giữ vé hoặc đã hết hạn." });
-            }
+        // Lấy chi tiết đơn hàng phục vụ trang thanh toán mô phỏng
+        group.MapGet("/{orderId:guid}", GetOrderDetailAsync)
+            .WithName("GetOrderDetail")
+            .WithTags("Orders")
+            .RequireAuthorization();
 
-            var subClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
-                           context.User.FindFirstValue("sub");
+        // Bước 2a: Xác nhận thanh toán mô phỏng 2 bước (chỉ chủ đơn, xác nhận giữ chỗ nguyên tử rồi mới phát hành vé)
+        group.MapPost("/{orderId:guid}/confirm-mock", ConfirmMockOrderPaymentAsync)
+            .WithName("ConfirmMockOrderPayment")
+            .WithTags("Orders")
+            .RequireAuthorization()
+            .RequireRateLimiting("orders-checkout");
 
-            var customerId = request.CustomerId ??
-                             (Guid.TryParse(subClaim, out var parsedSub) ? parsedSub : reservation.CustomerId);
-
-            if (customerId == Guid.Empty)
-            {
-                customerId = Guid.NewGuid();
-            }
-
-            var totalAmount = reservation.Quantity * reservation.UnitPrice;
-            var customerName = string.IsNullOrWhiteSpace(request.Name) ? "Khách Hàng" : request.Name;
-            var customerEmail = string.IsNullOrWhiteSpace(request.Email) ? "customer@ticketing.local" : request.Email;
-
-            var eventInfo = await eventsApi.GetEventByIdAsync(reservation.EventId, ct);
-            var eventTitle = !string.IsNullOrWhiteSpace(eventInfo?.Title) ? eventInfo.Title : "Sự kiện";
-
-            var ticketTypes = await ticketingApi.GetTypesAsync(reservation.EventId, ct);
-            var ticketTypeName = ticketTypes.FirstOrDefault(t => t.Id == reservation.TicketTypeId)?.Name ?? "Vé tiêu chuẩn";
-
-            // 1. Tạo đơn hàng Orders
-            var order = Order.Create(
-                customerId,
-                reservation.EventId,
-                reservation.Id,
-                customerName,
-                customerEmail,
-                totalAmount);
-
-            order.AddItem(reservation.TicketTypeId, ticketTypeName, reservation.UnitPrice, reservation.Quantity);
-            order.MarkPaid();
-            db.Orders.Add(order);
-
-            // 2. Tạo thanh toán Payment thành công
-            var payment = Payment.Create(order.Id, "MockPay", Guid.NewGuid().ToString("N"), totalAmount);
-            payment.MarkSucceeded("MOCK-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(), "{}");
-            db.Payments.Add(payment);
-
-            await db.SaveChangesAsync(ct);
-
-            // 3. Phát hành vé điện tử có QR code ký số HMAC
-            await ticketingApi.IssueTicketsForOrderAsync(
-                order.Id,
-                reservation.EventId,
-                customerId,
-                customerEmail,
-                customerName,
-                eventTitle,
-                reservation.TicketTypeId,
-                ticketTypeName,
-                reservation.UnitPrice,
-                reservation.Quantity,
-                ct);
-
-            return Results.Ok(new
-            {
-                orderId = order.Id,
-                reservationId = order.ReservationId,
-                totalAmount = order.TotalAmount,
-                status = "Paid",
-                paymentUrl = $"/payment/return?status=success&order={order.Id}"
-            });
-        })
-        .WithName("CreateAndPayOrder")
-        .WithTags("Orders")
-        .AllowAnonymous();
+        // Bước 2b: Hủy đơn hàng đang chờ thanh toán và trả vé về kho
+        group.MapPost("/{orderId:guid}/cancel", CancelPendingOrderAsync)
+            .WithName("CancelPendingOrder")
+            .WithTags("Orders")
+            .RequireAuthorization();
 
         // GET /api/orders/organizer — Danh sách đơn hàng & trạng thái check-in thuộc các sự kiện của Organizer (FR-22)
         group.MapGet("/organizer", async (
@@ -362,7 +292,14 @@ public static class OrdersModule
 
             var refundRequest = RefundRequest.Create(order.Id, payment.Id, order.TotalAmount, reason);
             db.RefundRequests.Add(refundRequest);
-            await db.SaveChangesAsync(ct);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException ex) when (BaseDbContext.IsUniqueConstraintViolation(ex))
+            {
+                return Results.Conflict(new { error = "Đơn hàng này đã có yêu cầu hoàn tiền đang xử lý hoặc đã được duyệt." });
+            }
 
             return Results.Created($"/api/refunds/{refundRequest.Id}", new
             {
@@ -514,6 +451,22 @@ public static class OrdersModule
                 return Results.NotFound(new { error = "Không tìm thấy đơn hàng liên quan." });
             }
 
+            if (db.Database.IsRelational())
+            {
+                var claimed = await db.RefundRequests
+                    .Where(r => r.Id == id && r.Status == RefundStatus.Pending)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(r => r.Status, RefundStatus.Approved)
+                        .SetProperty(r => r.ProcessedBy, adminUserId)
+                        .SetProperty(r => r.ProcessedAt, DateTime.UtcNow)
+                        .SetProperty(r => r.UpdatedAt, DateTime.UtcNow), ct);
+
+                if (claimed != 1)
+                {
+                    return Results.Conflict(new { error = "Yêu cầu hoàn tiền này đã được xử lý bởi yêu cầu khác." });
+                }
+            }
+
             int cancelledTickets;
             try
             {
@@ -521,11 +474,29 @@ public static class OrdersModule
             }
             catch (InvalidOperationException ex)
             {
+                if (db.Database.IsRelational())
+                {
+                    await db.RefundRequests
+                        .Where(r => r.Id == id && r.Status == RefundStatus.Approved)
+                        .ExecuteUpdateAsync(s => s
+                            .SetProperty(r => r.Status, RefundStatus.Pending)
+                            .SetProperty(r => r.ProcessedBy, (Guid?)null)
+                            .SetProperty(r => r.ProcessedAt, (DateTime?)null)
+                            .SetProperty(r => r.UpdatedAt, DateTime.UtcNow), ct);
+                }
                 return Results.BadRequest(new { error = ex.Message });
             }
 
-            refund.Approve(adminUserId);
-            refund.MarkRefunded();
+            if (db.Database.IsRelational())
+            {
+                await db.Entry(refund).ReloadAsync(ct);
+                refund.MarkRefunded();
+            }
+            else
+            {
+                refund.Approve(adminUserId);
+                refund.MarkRefunded();
+            }
 
             if (order.Status == OrderStatus.Paid || order.Status == OrderStatus.PaidAfterExpiry)
             {
@@ -589,6 +560,319 @@ public static class OrdersModule
         .RequireAuthorization(p => p.RequireRole("Admin"));
 
         return app;
+    }
+
+    internal static async Task<IResult> CreateOrderAsync(
+        HttpContext context,
+        CheckoutOrderRequest request,
+        OrdersDbContext db,
+        ITicketingModuleApi ticketingApi,
+        CancellationToken ct)
+    {
+        if (!TryGetCurrentUserId(context.User, out var currentUserId))
+        {
+            return Results.Unauthorized();
+        }
+
+        if (request.ReservationId == Guid.Empty)
+        {
+            return Results.BadRequest(new { error = "Mã lượt giữ vé không hợp lệ." });
+        }
+
+        var existingOrder = await db.Orders
+            .FirstOrDefaultAsync(o => o.ReservationId == request.ReservationId, ct);
+
+        if (existingOrder is not null)
+        {
+            if (existingOrder.CustomerId != currentUserId && !context.User.IsInRole("Admin"))
+            {
+                return Results.Forbid();
+            }
+
+            if (existingOrder.Status != OrderStatus.Cancelled && existingOrder.Status != OrderStatus.Expired)
+            {
+                var existingPaymentUrl = existingOrder.Status == OrderStatus.Paid
+                    ? $"/payment/return?status=success&order={existingOrder.Id}"
+                    : $"/checkout/mock-pay?orderId={existingOrder.Id}";
+
+                return Results.Ok(new
+                {
+                    orderId = existingOrder.Id,
+                    orderCode = FormatOrderCode(existingOrder.Id),
+                    reservationId = existingOrder.ReservationId,
+                    totalAmount = existingOrder.TotalAmount,
+                    status = existingOrder.Status,
+                    paymentUrl = existingPaymentUrl
+                });
+            }
+        }
+
+        var reservation = await ticketingApi.GetReservationAsync(request.ReservationId, ct);
+        if (reservation is null)
+        {
+            return Results.BadRequest(new { error = "Không tìm thấy lượt giữ vé hoặc đã hết hạn." });
+        }
+
+        if (reservation.CustomerId != currentUserId)
+        {
+            return Results.Forbid();
+        }
+
+        if (!string.Equals(reservation.Status, "Active", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(reservation.Status, "PaymentPending", StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.Conflict(new { error = "Lượt giữ vé không còn hiệu lực để thanh toán." });
+        }
+
+        if (reservation.ExpiresAtUtc <= DateTime.UtcNow)
+        {
+            return Results.Conflict(new { error = "Lượt giữ vé đã hết hạn. Vui lòng chọn vé lại." });
+        }
+
+        var claimEmail = context.User.FindFirstValue(ClaimTypes.Email) ??
+                         context.User.FindFirstValue("email");
+        var customerEmail = !string.IsNullOrWhiteSpace(request.Email)
+            ? request.Email.Trim()
+            : claimEmail;
+
+        if (string.IsNullOrWhiteSpace(customerEmail))
+        {
+            return Results.BadRequest(new { error = "Vui lòng cung cấp email nhận vé." });
+        }
+
+        var claimName = context.User.FindFirstValue(ClaimTypes.Name) ??
+                        context.User.FindFirstValue("name");
+        var customerName = !string.IsNullOrWhiteSpace(request.Name)
+            ? request.Name.Trim()
+            : (!string.IsNullOrWhiteSpace(claimName) ? claimName.Trim() : "Khách Hàng");
+
+        var totalAmount = reservation.Quantity * reservation.UnitPrice;
+        var ticketTypes = await ticketingApi.GetTypesAsync(reservation.EventId, ct);
+        var ticketTypeName = ticketTypes.FirstOrDefault(t => t.Id == reservation.TicketTypeId)?.Name ?? "Vé tiêu chuẩn";
+
+        await ticketingApi.MarkPaymentPendingAsync(reservation.Id, currentUserId, ct);
+
+        var order = Order.Create(
+            currentUserId,
+            reservation.EventId,
+            reservation.Id,
+            customerName,
+            customerEmail,
+            totalAmount);
+
+        order.AddItem(reservation.TicketTypeId, ticketTypeName, reservation.UnitPrice, reservation.Quantity);
+        db.Orders.Add(order);
+        await db.SaveChangesAsync(ct);
+
+        return Results.Ok(new
+        {
+            orderId = order.Id,
+            orderCode = FormatOrderCode(order.Id),
+            reservationId = order.ReservationId,
+            totalAmount = order.TotalAmount,
+            status = order.Status,
+            paymentUrl = $"/checkout/mock-pay?orderId={order.Id}"
+        });
+    }
+
+    internal static async Task<IResult> GetOrderDetailAsync(
+        Guid orderId,
+        HttpContext context,
+        OrdersDbContext db,
+        ITicketingModuleApi ticketingApi,
+        IEventsModuleApi eventsApi,
+        CancellationToken ct)
+    {
+        if (!TryGetCurrentUserId(context.User, out var currentUserId))
+        {
+            return Results.Unauthorized();
+        }
+
+        var order = await db.Orders
+            .AsNoTracking()
+            .Include(o => o.Items)
+            .FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+        if (order is null)
+        {
+            return Results.NotFound(new { error = "Không tìm thấy đơn hàng." });
+        }
+
+        if (order.CustomerId != currentUserId && !context.User.IsInRole("Admin"))
+        {
+            return Results.Forbid();
+        }
+
+        var reservation = await ticketingApi.GetReservationAsync(order.ReservationId, ct);
+        var eventInfo = await eventsApi.GetEventByIdAsync(order.EventId, ct);
+
+        return Results.Ok(new
+        {
+            orderId = order.Id,
+            orderCode = FormatOrderCode(order.Id),
+            eventId = order.EventId,
+            eventTitle = !string.IsNullOrWhiteSpace(eventInfo?.Title) ? eventInfo.Title : "Sự kiện",
+            reservationId = order.ReservationId,
+            totalAmount = order.TotalAmount,
+            currency = order.Currency,
+            status = order.Status,
+            expiresAt = reservation?.ExpiresAtUtc,
+            items = order.Items.Select(i => new
+            {
+                ticketTypeId = i.TicketTypeId,
+                ticketTypeName = i.TicketTypeName,
+                unitPrice = i.UnitPrice,
+                quantity = i.Quantity
+            })
+        });
+    }
+
+    internal static async Task<IResult> ConfirmMockOrderPaymentAsync(
+        Guid orderId,
+        HttpContext context,
+        IConfiguration configuration,
+        OrdersDbContext db,
+        ITicketingModuleApi ticketingApi,
+        IEventsModuleApi eventsApi,
+        CancellationToken ct)
+    {
+        var paymentMode = configuration["Payment:Mode"];
+        if (!string.Equals(paymentMode, "Simulated", StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.Problem(
+                title: "Payment Mode Disabled",
+                detail: "Chế độ thanh toán mô phỏng hiện không được bật trên môi trường này.",
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        if (!TryGetCurrentUserId(context.User, out var currentUserId))
+        {
+            return Results.Unauthorized();
+        }
+
+        var order = await db.Orders
+            .Include(o => o.Items)
+            .FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+        if (order is null)
+        {
+            return Results.NotFound(new { error = "Không tìm thấy đơn hàng." });
+        }
+
+        if (order.CustomerId != currentUserId)
+        {
+            return Results.Forbid();
+        }
+
+        if (order.Status == OrderStatus.Paid)
+        {
+            return Results.Ok(new
+            {
+                orderId = order.Id,
+                orderCode = FormatOrderCode(order.Id),
+                status = OrderStatus.Paid,
+                redirectUrl = $"/payment/return?status=success&order={order.Id}"
+            });
+        }
+
+        if (order.Status != OrderStatus.Pending)
+        {
+            return Results.Conflict(new { error = "Đơn hàng không ở trạng thái chờ thanh toán." });
+        }
+
+        var confirmed = await ticketingApi.ConfirmReservationAsync(order.ReservationId, currentUserId, ct);
+        if (!confirmed)
+        {
+            order.MarkExpired();
+            await db.SaveChangesAsync(ct);
+            return Results.Conflict(new { error = "Lượt giữ vé đã hết hạn hoặc đã bị hủy. Vui lòng đặt vé lại." });
+        }
+
+        order.MarkPaid();
+
+        var payment = Payment.Create(order.Id, "SimulatedPay", Guid.NewGuid().ToString("N"), order.TotalAmount);
+        payment.MarkSucceeded("SIM-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(), "{}");
+        db.Payments.Add(payment);
+
+        await db.SaveChangesAsync(ct);
+
+        var eventInfo = await eventsApi.GetEventByIdAsync(order.EventId, ct);
+        var eventTitle = !string.IsNullOrWhiteSpace(eventInfo?.Title) ? eventInfo.Title : "Sự kiện";
+
+        foreach (var item in order.Items)
+        {
+            await ticketingApi.IssueTicketsForOrderAsync(
+                order.Id,
+                order.EventId,
+                order.CustomerId,
+                order.CustomerEmail,
+                order.CustomerName,
+                eventTitle,
+                item.TicketTypeId,
+                item.TicketTypeName,
+                item.UnitPrice,
+                item.Quantity,
+                ct);
+        }
+
+        return Results.Ok(new
+        {
+            orderId = order.Id,
+            orderCode = FormatOrderCode(order.Id),
+            status = OrderStatus.Paid,
+            redirectUrl = $"/payment/return?status=success&order={order.Id}"
+        });
+    }
+
+    internal static async Task<IResult> CancelPendingOrderAsync(
+        Guid orderId,
+        HttpContext context,
+        OrdersDbContext db,
+        ITicketingModuleApi ticketingApi,
+        CancellationToken ct)
+    {
+        if (!TryGetCurrentUserId(context.User, out var currentUserId))
+        {
+            return Results.Unauthorized();
+        }
+
+        var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId, ct);
+        if (order is null)
+        {
+            return Results.NotFound(new { error = "Không tìm thấy đơn hàng." });
+        }
+
+        if (order.CustomerId != currentUserId && !context.User.IsInRole("Admin"))
+        {
+            return Results.Forbid();
+        }
+
+        if (order.Status == OrderStatus.Cancelled)
+        {
+            return Results.Ok(new
+            {
+                orderId = order.Id,
+                status = order.Status,
+                redirectUrl = $"/payment/return?status=failed&order={order.Id}"
+            });
+        }
+
+        if (order.Status != OrderStatus.Pending)
+        {
+            return Results.Conflict(new { error = "Chỉ có thể hủy đơn hàng đang chờ thanh toán." });
+        }
+
+        order.Cancel();
+        await db.SaveChangesAsync(ct);
+
+        await ticketingApi.ReleaseAsync(order.ReservationId, order.CustomerId, ct);
+
+        return Results.Ok(new
+        {
+            orderId = order.Id,
+            status = order.Status,
+            redirectUrl = $"/payment/return?status=failed&order={order.Id}"
+        });
     }
 
     private static bool TryGetCurrentUserId(ClaimsPrincipal user, out Guid userId)

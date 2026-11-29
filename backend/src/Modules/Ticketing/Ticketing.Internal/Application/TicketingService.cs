@@ -244,6 +244,46 @@ internal sealed class TicketingService : ITicketingModuleApi
     }
 
     /// <summary>
+    /// Xác nhận nguyên tử lượt giữ vé trước khi phát hành vé.
+    /// Đảm bảo lượt giữ vé đúng chủ sở hữu, còn hiệu lực và chưa hết hạn.
+    /// </summary>
+    public async Task<bool> ConfirmReservationAsync(
+        Guid id,
+        Guid customerId,
+        CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+
+        if (_db.Database.IsRelational())
+        {
+            var rowsUpdated = await _db.Reservations
+                .Where(r => r.Id == id &&
+                            r.CustomerId == customerId &&
+                            (r.Status == ReservationStatus.Active || r.Status == ReservationStatus.PaymentPending) &&
+                            r.ExpiresAt > now)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(r => r.Status, ReservationStatus.Confirmed)
+                    .SetProperty(r => r.UpdatedAt, now), cancellationToken);
+
+            return rowsUpdated == 1;
+        }
+
+        var reservation = await _db.Reservations
+            .FirstOrDefaultAsync(r => r.Id == id && r.CustomerId == customerId, cancellationToken);
+
+        if (reservation is null ||
+            (reservation.Status != ReservationStatus.Active && reservation.Status != ReservationStatus.PaymentPending) ||
+            reservation.ExpiresAt <= now)
+        {
+            return false;
+        }
+
+        reservation.Confirm();
+        await _db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    /// <summary>
     /// [TV4 - Đồng]: Hủy lượt giữ vé và hoàn trả lại số lượng về kho sẵn có.
     /// </summary>
     public async Task ReleaseAsync(
@@ -615,10 +655,23 @@ internal sealed class TicketingService : ITicketingModuleApi
 
         if (_db.Database.IsRelational())
         {
+            var now = DateTime.UtcNow;
+            var validTicketIds = validTickets.Select(t => t.Id).ToList();
+
             await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken);
             try
             {
-                await _db.SaveChangesAsync(cancellationToken);
+                var updatedTickets = await _db.Tickets
+                    .Where(t => validTicketIds.Contains(t.Id) && t.Status == TicketStatus.Valid)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(t => t.Status, TicketStatus.Cancelled)
+                        .SetProperty(t => t.UpdatedAt, now), cancellationToken);
+
+                if (updatedTickets != validTicketIds.Count)
+                {
+                    await tx.RollbackAsync(cancellationToken);
+                    throw new InvalidOperationException("Không thể hoàn tiền vì có vé đã được check-in hoặc thay đổi trạng thái đồng thời.");
+                }
 
                 foreach (var (ticketTypeId, count) in cancelledByType)
                 {
@@ -626,7 +679,7 @@ internal sealed class TicketingService : ITicketingModuleApi
                         .Where(tt => tt.Id == ticketTypeId)
                         .ExecuteUpdateAsync(s => s
                             .SetProperty(t => t.SoldQuantity, t => Math.Max(0, t.SoldQuantity - count))
-                            .SetProperty(t => t.UpdatedAt, DateTime.UtcNow), cancellationToken);
+                            .SetProperty(t => t.UpdatedAt, now), cancellationToken);
                 }
 
                 await tx.CommitAsync(cancellationToken);

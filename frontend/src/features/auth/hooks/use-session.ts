@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { apiClient, isDemoMode } from "../../../api/client";
+import {
+  apiClient,
+  clearStoredAuthArtifacts,
+  getAccessToken,
+  isDemoMode,
+  refreshAccessToken,
+  setAccessToken,
+} from "../../../api/client";
 import type { AuthResponse, ForgotPasswordResponse, ResetPasswordResponse, UserProfileResponse, UserSession } from "../../../api/types";
 
 function resolveRole(roles: string[]): UserSession["role"] {
@@ -38,23 +45,28 @@ export function useSession() {
     };
     window.addEventListener("ticketing:session-updated", syncSession);
 
-    // Xác thực lại quyền thật với backend khi tải trang (tránh giả mạo localStorage)
-    if (!isDemoMode && localStorage.getItem("ticketing.accessToken")) {
-      apiClient
-        .get<UserProfileResponse>("/api/identity/me")
-        .then(({ data }) => {
-          const synced: UserSession = {
-            name: data.fullName,
-            role: resolveRole(data.roles),
-            email: data.email,
-            userId: data.id,
-          };
-          localStorage.setItem("ticketing.user", JSON.stringify(synced));
-          setUser(synced);
-        })
-        .catch(() => {
-          // Interceptor sẽ tự xử lý refresh token hoặc bắn event session-expired nếu 401
-        });
+    // Khôi phục Access Token vào RAM từ HttpOnly refresh cookie và xác thực lại quyền với backend
+    if (!isDemoMode && readStoredUser()) {
+      const loadSession = async () => {
+        if (!getAccessToken()) {
+          const refreshed = await refreshAccessToken();
+          if (!refreshed) return;
+        }
+
+        const { data } = await apiClient.get<UserProfileResponse>("/api/identity/me");
+        const synced: UserSession = {
+          name: data.fullName,
+          role: resolveRole(data.roles),
+          email: data.email,
+          userId: data.id,
+        };
+        localStorage.setItem("ticketing.user", JSON.stringify(synced));
+        setUser(synced);
+      };
+
+      void loadSession().catch(() => {
+        // Interceptor sẽ xử lý nếu phiên không còn hợp lệ
+      });
     }
 
     return () => {
@@ -86,8 +98,9 @@ export function useSession() {
     }
 
     const { data } = await apiClient.post<AuthResponse>("/api/identity/login", { email, password });
-    localStorage.setItem("ticketing.accessToken", data.accessToken);
-    localStorage.setItem("ticketing.refreshToken", data.refreshToken);
+    setAccessToken(data.accessToken);
+    localStorage.removeItem("ticketing.accessToken");
+    localStorage.removeItem("ticketing.refreshToken");
 
     const session: UserSession = {
       name: data.fullName,
@@ -120,8 +133,9 @@ export function useSession() {
       email,
       password,
     });
-    localStorage.setItem("ticketing.accessToken", data.accessToken);
-    localStorage.setItem("ticketing.refreshToken", data.refreshToken);
+    setAccessToken(data.accessToken);
+    localStorage.removeItem("ticketing.accessToken");
+    localStorage.removeItem("ticketing.refreshToken");
 
     const session: UserSession = {
       name: data.fullName,
@@ -175,9 +189,11 @@ export function useSession() {
   };
 
   const logout = () => {
+    if (!isDemoMode) {
+      void apiClient.post("/api/identity/logout", {}).catch(() => undefined);
+    }
+    clearStoredAuthArtifacts();
     localStorage.removeItem("ticketing.user");
-    localStorage.removeItem("ticketing.accessToken");
-    localStorage.removeItem("ticketing.refreshToken");
     setUser(null);
     queryClient.clear();
   };

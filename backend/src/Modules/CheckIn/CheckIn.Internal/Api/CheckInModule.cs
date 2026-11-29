@@ -2,6 +2,7 @@ using System.Security.Claims;
 using CheckIn.Contracts;
 using CheckIn.Internal.Application;
 using CheckIn.Internal.Infrastructure;
+using Events.Contracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -33,6 +34,10 @@ internal sealed record AssignStaffApiRequest(
 /// </summary>
 public static class CheckInModule
 {
+    private const string AdminRole = "Admin";
+    private const string OrganizerRole = "Organizer";
+    private const string StaffRole = "Staff";
+
     public static IServiceCollection AddCheckInModule(
         this IServiceCollection services,
         IConfiguration configuration)
@@ -59,9 +64,15 @@ public static class CheckInModule
             HttpContext context,
             CheckInScanRequest body,
             ICheckInModuleApi checkInApi,
+            IEventsModuleApi eventsApi,
             CheckInDbContext checkInDb,
             CancellationToken ct) =>
         {
+            if (!TryGetCurrentUserId(context.User, out var currentUserId))
+            {
+                return Results.Unauthorized();
+            }
+
             var rawCode = (body.Code ?? body.QrPayload ?? body.QrCode)?.Trim() ?? string.Empty;
             var eventId = body.EventId ?? Guid.Empty;
 
@@ -75,16 +86,25 @@ public static class CheckInModule
                 }
             }
 
-            var staffId = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
-                          context.User.FindFirstValue("sub") ??
-                          "staff-terminal";
+            if (eventId == Guid.Empty)
+            {
+                return Results.BadRequest(new { error = "Không xác định được sự kiện cần soát vé." });
+            }
+
+            if (!await CanAccessEventForCheckInAsync(context.User, currentUserId, eventId, eventsApi, ct))
+            {
+                return Results.Forbid();
+            }
 
             var result = await checkInApi.CheckInAsync(
                 new CheckInRequestDto(eventId, rawCode, body.Gate),
-                staffId,
+                currentUserId.ToString(),
                 ct);
 
-            var totalCount = await checkInDb.CheckInLogs.CountAsync(l => l.Result == "Valid", ct);
+            var accessibleIds = await GetAccessibleEventIdsAsync(context.User, currentUserId, eventsApi, ct);
+            var totalCount = accessibleIds is null
+                ? await checkInDb.CheckInLogs.CountAsync(l => l.Result == "Valid", ct)
+                : await checkInDb.CheckInLogs.CountAsync(l => l.Result == "Valid" && accessibleIds.Contains(l.EventId), ct);
 
             var status = result.Status.Equals("AlreadyUsed", StringComparison.OrdinalIgnoreCase)
                 ? "used"
@@ -100,72 +120,204 @@ public static class CheckInModule
         })
         .WithName("CheckInTicketScan")
         .WithTags("CheckIn")
-        .AllowAnonymous();
+        .RequireAuthorization(p => p.RequireRole(StaffRole, OrganizerRole, AdminRole));
 
-        // 2. Thống kê tổng lượt check-in toàn hệ thống cho Mobile Web App: GET /api/check-in/count
+        // 2. Thống kê tổng lượt check-in trong phạm vi quyền của nhân viên/BTC/Admin: GET /api/check-in/count
         group.MapGet("/check-in/count", async (
+            HttpContext context,
+            IEventsModuleApi eventsApi,
             CheckInDbContext checkInDb,
             CancellationToken ct) =>
         {
-            var count = await checkInDb.CheckInLogs.CountAsync(l => l.Result == "Valid", ct);
+            if (!TryGetCurrentUserId(context.User, out var currentUserId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var accessibleIds = await GetAccessibleEventIdsAsync(context.User, currentUserId, eventsApi, ct);
+            var count = accessibleIds is null
+                ? await checkInDb.CheckInLogs.CountAsync(l => l.Result == "Valid", ct)
+                : accessibleIds.Count == 0
+                    ? 0
+                    : await checkInDb.CheckInLogs.CountAsync(l => l.Result == "Valid" && accessibleIds.Contains(l.EventId), ct);
+
             return Results.Ok(new { count });
         })
         .WithName("GetGlobalCheckedInCount")
         .WithTags("CheckIn")
-        .AllowAnonymous();
+        .RequireAuthorization(p => p.RequireRole(StaffRole, OrganizerRole, AdminRole));
 
         // 3. FR-20: Quét mã QR soát vé tại cổng
         group.MapPost("/checkin", async (
             HttpContext context,
             CheckInApiRequest body,
             ICheckInModuleApi checkInApi,
+            IEventsModuleApi eventsApi,
             CancellationToken ct) =>
         {
-            var staffId = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
-                          context.User.FindFirstValue("sub") ??
-                          "staff-terminal";
+            if (!TryGetCurrentUserId(context.User, out var currentUserId))
+            {
+                return Results.Unauthorized();
+            }
+
+            if (body.EventId == Guid.Empty)
+            {
+                return Results.BadRequest(new { error = "EventId không hợp lệ." });
+            }
+
+            if (!await CanAccessEventForCheckInAsync(context.User, currentUserId, body.EventId, eventsApi, ct))
+            {
+                return Results.Forbid();
+            }
 
             var result = await checkInApi.CheckInAsync(
                 new CheckInRequestDto(body.EventId, body.QrPayload, body.Gate),
-                staffId,
+                currentUserId.ToString(),
                 ct);
 
             return Results.Ok(result);
         })
         .WithName("CheckInTicket")
         .WithTags("CheckIn")
-        .AllowAnonymous()
+        .RequireAuthorization(p => p.RequireRole(StaffRole, OrganizerRole, AdminRole))
         .Produces<CheckInResultDto>(StatusCodes.Status200OK);
 
         // 4. FR-21: Thống kê số lượng người tham dự đã vào cổng thời gian thực
         group.MapGet("/checkin/{eventId:guid}/count", async (
+            HttpContext context,
             Guid eventId,
             ICheckInModuleApi checkInApi,
+            IEventsModuleApi eventsApi,
             CancellationToken ct) =>
         {
+            if (!TryGetCurrentUserId(context.User, out var currentUserId))
+            {
+                return Results.Unauthorized();
+            }
+
+            if (!await CanAccessEventForCheckInAsync(context.User, currentUserId, eventId, eventsApi, ct))
+            {
+                return Results.Forbid();
+            }
+
             var count = await checkInApi.GetCheckedInCountAsync(eventId, ct);
             return Results.Ok(new { eventId, checkedInCount = count });
         })
         .WithName("GetCheckedInCount")
         .WithTags("CheckIn")
-        .AllowAnonymous()
+        .RequireAuthorization(p => p.RequireRole(StaffRole, OrganizerRole, AdminRole))
         .Produces(StatusCodes.Status200OK);
 
-        // 5. Phân công nhân viên soát vé
+        // 5. Phân công nhân viên soát vé (chỉ Organizer sở hữu sự kiện hoặc Admin)
         group.MapPost("/events/{eventId:guid}/staff", async (
+            HttpContext context,
             Guid eventId,
             AssignStaffApiRequest request,
             ICheckInModuleApi checkInApi,
+            IEventsModuleApi eventsApi,
             CancellationToken ct) =>
         {
-            await checkInApi.AssignStaffAsync(eventId, request.StaffId, ct);
+            if (!TryGetCurrentUserId(context.User, out var currentUserId))
+            {
+                return Results.Unauthorized();
+            }
+
+            var ev = await eventsApi.GetEventByIdAsync(eventId, ct);
+            if (ev is null)
+            {
+                return Results.NotFound(new { error = "Sự kiện không tồn tại." });
+            }
+
+            if (!context.User.IsInRole(AdminRole) && (ev.OrganizerId == Guid.Empty || ev.OrganizerId != currentUserId))
+            {
+                return Results.Forbid();
+            }
+
+            if (!Guid.TryParse(request.StaffId, out var staffGuid) || staffGuid == Guid.Empty)
+            {
+                return Results.BadRequest(new { error = "StaffId phải là một Guid hợp lệ." });
+            }
+
+            await checkInApi.AssignStaffAsync(eventId, staffGuid.ToString(), ct);
             return Results.NoContent();
         })
         .WithName("AssignEventStaff")
         .WithTags("CheckIn")
-        .RequireAuthorization()
+        .RequireAuthorization(p => p.RequireRole(OrganizerRole, AdminRole))
         .Produces(StatusCodes.Status204NoContent);
 
         return app;
+    }
+
+    internal static bool TryGetCurrentUserId(ClaimsPrincipal user, out Guid userId)
+    {
+        var subClaim = user.FindFirstValue(ClaimTypes.NameIdentifier) ??
+                       user.FindFirstValue("sub") ??
+                       user.FindFirstValue("id");
+
+        return Guid.TryParse(subClaim, out userId) && userId != Guid.Empty;
+    }
+
+    internal static async Task<bool> CanAccessEventForCheckInAsync(
+        ClaimsPrincipal user,
+        Guid currentUserId,
+        Guid eventId,
+        IEventsModuleApi eventsApi,
+        CancellationToken ct)
+    {
+        if (user.IsInRole(AdminRole))
+        {
+            return true;
+        }
+
+        if (user.IsInRole(OrganizerRole))
+        {
+            var ev = await eventsApi.GetEventByIdAsync(eventId, ct);
+            if (ev is not null && ev.OrganizerId == currentUserId)
+            {
+                return true;
+            }
+        }
+
+        if (user.IsInRole(StaffRole))
+        {
+            return await eventsApi.IsStaffAssignedToEventAsync(eventId, currentUserId, ct);
+        }
+
+        return false;
+    }
+
+    private static async Task<IReadOnlyList<Guid>?> GetAccessibleEventIdsAsync(
+        ClaimsPrincipal user,
+        Guid currentUserId,
+        IEventsModuleApi eventsApi,
+        CancellationToken ct)
+    {
+        if (user.IsInRole(AdminRole))
+        {
+            return null;
+        }
+
+        var accessible = new HashSet<Guid>();
+
+        if (user.IsInRole(OrganizerRole))
+        {
+            var orgEvents = await eventsApi.GetEventsByOrganizerAsync(currentUserId, ct);
+            foreach (var ev in orgEvents)
+            {
+                accessible.Add(ev.Id);
+            }
+        }
+
+        if (user.IsInRole(StaffRole))
+        {
+            var assignedIds = await eventsApi.GetAssignedEventIdsForStaffAsync(currentUserId, ct);
+            foreach (var id in assignedIds)
+            {
+                accessible.Add(id);
+            }
+        }
+
+        return accessible.ToList();
     }
 }

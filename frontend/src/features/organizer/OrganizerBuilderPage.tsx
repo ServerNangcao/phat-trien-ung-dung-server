@@ -135,6 +135,21 @@ export function OrganizerBuilderPage() {
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+    const maxBytes = 5 * 1024 * 1024;
+    if (!allowedTypes.includes(file.type)) {
+      setErrorMessage("Chỉ chấp nhận ảnh định dạng JPG, PNG hoặc WEBP.");
+      event.target.value = "";
+      return;
+    }
+    if (file.size > maxBytes) {
+      setErrorMessage("Ảnh bìa không được vượt quá 5 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setErrorMessage(null);
     setPosterFile(file);
     setPosterName(file.name);
     const reader = new FileReader();

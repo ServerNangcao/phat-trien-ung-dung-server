@@ -350,6 +350,9 @@ internal sealed class MockTicketingApi(IReadOnlyList<TicketTypeSummaryDto>? tick
     public Task MarkPaymentPendingAsync(Guid id, Guid customerId, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
+    public Task<bool> ConfirmReservationAsync(Guid id, Guid customerId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(true);
+
     public Task ReleaseAsync(Guid id, Guid customerId, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 

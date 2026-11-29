@@ -270,7 +270,10 @@ namespace Orders.Internal.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("OrderId");
+                    b.HasIndex("OrderId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_refunds_active_order_unique")
+                        .HasFilter("\"Status\" IN ('Pending', 'Approved', 'Refunded')");
 
                     b.HasIndex("PaymentId");
 

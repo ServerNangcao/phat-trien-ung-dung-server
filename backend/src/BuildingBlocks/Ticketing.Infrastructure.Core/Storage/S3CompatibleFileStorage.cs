@@ -1,3 +1,4 @@
+using System.Net;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Microsoft.Extensions.Options;
@@ -52,6 +53,27 @@ public sealed class S3CompatibleFileStorage : IFileStorage
 
         var url = _s3Client.GetPreSignedURL(request);
         return Task.FromResult(url);
+    }
+
+    public async Task<StoredObjectMetadata?> GetObjectMetadataAsync(
+        string objectKey,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await _s3Client.GetObjectMetadataAsync(
+                _options.BucketName,
+                objectKey,
+                cancellationToken);
+
+            return new StoredObjectMetadata(
+                response.ContentLength,
+                response.Headers.ContentType);
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
     }
 
     public async Task DeleteObjectAsync(

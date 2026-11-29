@@ -76,7 +76,7 @@ internal sealed class PasswordResetOtpService
         var normalizedEmail = NormalizeEmail(user.Email!);
         var otpCode = RandomNumberGenerator.GetInt32(0, 1_000_000)
             .ToString("D6", CultureInfo.InvariantCulture);
-        var codeHash = HashCode(normalizedEmail, otpCode);
+        var codeHash = HashCode(normalizedEmail, otpCode, _options.HmacSecret);
 
         var entity = PasswordResetOtp.Create(
             user.Id,
@@ -137,7 +137,7 @@ internal sealed class PasswordResetOtpService
         }
 
         var expectedBytes = Encoding.UTF8.GetBytes(latest.CodeHash);
-        var actualBytes = Encoding.UTF8.GetBytes(HashCode(latest.NormalizedEmail, trimmed));
+        var actualBytes = Encoding.UTF8.GetBytes(HashCode(latest.NormalizedEmail, trimmed, _options.HmacSecret));
         var isMatch = expectedBytes.Length == actualBytes.Length &&
                       CryptographicOperations.FixedTimeEquals(expectedBytes, actualBytes);
 
@@ -173,10 +173,19 @@ internal sealed class PasswordResetOtpService
     internal static string NormalizeEmail(string email) =>
         email.Trim().ToUpperInvariant();
 
-    internal static string HashCode(string normalizedEmail, string otpCode)
+    internal static string HashCode(string normalizedEmail, string otpCode) =>
+        HashCode(normalizedEmail, otpCode, hmacSecret: null);
+
+    internal static string HashCode(string normalizedEmail, string otpCode, string? hmacSecret)
     {
-        var payload = $"{normalizedEmail}:{otpCode}";
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(payload));
+        var payload = Encoding.UTF8.GetBytes($"{normalizedEmail}:{otpCode}");
+        if (!string.IsNullOrWhiteSpace(hmacSecret))
+        {
+            var key = Encoding.UTF8.GetBytes(hmacSecret);
+            return Convert.ToHexString(HMACSHA256.HashData(key, payload));
+        }
+
+        var bytes = SHA256.HashData(payload);
         return Convert.ToHexString(bytes);
     }
 }

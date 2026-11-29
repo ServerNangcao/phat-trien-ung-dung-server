@@ -30,15 +30,22 @@ internal sealed record VenueDto(Guid Id, string Name, string Address, string Cit
 
 internal sealed class GetEventHandler(EventsDbContext db, IEventsCacheService? cache = null)
 {
+    public Task<Result<EventDetailResponse>> HandleAsync(
+        Guid eventId,
+        CancellationToken cancellationToken = default) =>
+        HandleAsync(eventId, currentUserId: null, isAdmin: false, cancellationToken);
+
     public async Task<Result<EventDetailResponse>> HandleAsync(
         Guid eventId,
+        Guid? currentUserId,
+        bool isAdmin,
         CancellationToken cancellationToken = default)
     {
-        if (cache is not null)
+        if (cache is not null && !isAdmin && !currentUserId.HasValue)
         {
             var cached = await cache.GetEventDetailAsync(eventId, cancellationToken);
-            if (cached is not null)
-                return Result.Success(cached);
+            if (cached is not null && IsPublicStatus(cached.Status))
+                return Result.Success(cached with { RejectReason = null });
         }
 
         var @event = await db.Events
@@ -49,25 +56,36 @@ internal sealed class GetEventHandler(EventsDbContext db, IEventsCacheService? c
         if (@event is null)
             return Result.NotFound<EventDetailResponse>("Sự kiện không tồn tại.");
 
-        var response = MapToResponse(@event);
+        var canViewPrivileged = isAdmin || (currentUserId.HasValue && @event.OrganizerId == currentUserId.Value);
+        if (!IsPublicStatus(@event.Status) && !canViewPrivileged)
+            return Result.NotFound<EventDetailResponse>("Sự kiện không tồn tại.");
 
-        if (cache is not null)
+        var response = MapToResponse(@event, includeRejectReason: canViewPrivileged);
+
+        if (cache is not null && IsPublicStatus(@event.Status))
         {
-            await cache.SetEventDetailAsync(response, cancellationToken: cancellationToken);
+            await cache.SetEventDetailAsync(response with { RejectReason = null }, cancellationToken: cancellationToken);
         }
 
         return Result.Success(response);
     }
 
+    public Task<Result<EventDetailResponse>> HandleBySlugAsync(
+        string slug,
+        CancellationToken cancellationToken = default) =>
+        HandleBySlugAsync(slug, currentUserId: null, isAdmin: false, cancellationToken);
+
     public async Task<Result<EventDetailResponse>> HandleBySlugAsync(
         string slug,
+        Guid? currentUserId,
+        bool isAdmin,
         CancellationToken cancellationToken = default)
     {
-        if (cache is not null)
+        if (cache is not null && !isAdmin && !currentUserId.HasValue)
         {
             var cached = await cache.GetEventBySlugAsync(slug, cancellationToken);
-            if (cached is not null)
-                return Result.Success(cached);
+            if (cached is not null && IsPublicStatus(cached.Status))
+                return Result.Success(cached with { RejectReason = null });
         }
 
         var @event = await db.Events
@@ -78,17 +96,25 @@ internal sealed class GetEventHandler(EventsDbContext db, IEventsCacheService? c
         if (@event is null)
             return Result.NotFound<EventDetailResponse>("Sự kiện không tồn tại.");
 
-        var response = MapToResponse(@event);
+        var canViewPrivileged = isAdmin || (currentUserId.HasValue && @event.OrganizerId == currentUserId.Value);
+        if (!IsPublicStatus(@event.Status) && !canViewPrivileged)
+            return Result.NotFound<EventDetailResponse>("Sự kiện không tồn tại.");
 
-        if (cache is not null)
+        var response = MapToResponse(@event, includeRejectReason: canViewPrivileged);
+
+        if (cache is not null && IsPublicStatus(@event.Status))
         {
-            await cache.SetEventDetailAsync(response, cancellationToken: cancellationToken);
+            await cache.SetEventDetailAsync(response with { RejectReason = null }, cancellationToken: cancellationToken);
         }
 
         return Result.Success(response);
     }
 
-    private static EventDetailResponse MapToResponse(Event @event) => new(
+    private static bool IsPublicStatus(string status) =>
+        string.Equals(status, EventStatus.OnSale, StringComparison.Ordinal) ||
+        string.Equals(status, EventStatus.Ended, StringComparison.Ordinal);
+
+    private static EventDetailResponse MapToResponse(Event @event, bool includeRejectReason) => new(
         @event.Id,
         @event.Title,
         @event.Slug,
@@ -97,7 +123,7 @@ internal sealed class GetEventHandler(EventsDbContext db, IEventsCacheService? c
         @event.StartsAt,
         @event.EndsAt,
         @event.Status,
-        @event.RejectReason,
+        includeRejectReason ? @event.RejectReason : null,
         @event.MinPrice,
         @event.MaxPrice,
         new CategoryDto(@event.Category.Id, @event.Category.Name, @event.Category.Slug),

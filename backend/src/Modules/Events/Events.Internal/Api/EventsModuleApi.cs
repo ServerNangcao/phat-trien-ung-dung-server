@@ -1,4 +1,5 @@
 using Events.Contracts;
+using Events.Internal.Domain;
 using Events.Internal.Infrastructure;
 using Events.Internal.Infrastructure.Storage;
 using Microsoft.EntityFrameworkCore;
@@ -106,6 +107,45 @@ internal sealed class EventsModuleApi(
         }
 
         return result;
+    }
+
+    public async Task AssignStaffAsync(
+        Guid eventId,
+        Guid staffUserId,
+        CancellationToken cancellationToken = default)
+    {
+        var exists = await db.EventStaff
+            .AsNoTracking()
+            .AnyAsync(es => es.EventId == eventId && es.StaffUserId == staffUserId, cancellationToken);
+
+        if (exists)
+        {
+            return;
+        }
+
+        db.EventStaff.Add(EventStaff.Create(eventId, staffUserId));
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<bool> IsStaffAssignedToEventAsync(
+        Guid eventId,
+        Guid staffUserId,
+        CancellationToken cancellationToken = default)
+    {
+        return await db.EventStaff
+            .AsNoTracking()
+            .AnyAsync(es => es.EventId == eventId && es.StaffUserId == staffUserId, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<Guid>> GetAssignedEventIdsForStaffAsync(
+        Guid staffUserId,
+        CancellationToken cancellationToken = default)
+    {
+        return await db.EventStaff
+            .AsNoTracking()
+            .Where(es => es.StaffUserId == staffUserId)
+            .Select(es => es.EventId)
+            .ToListAsync(cancellationToken);
     }
 
     private async Task<string?> ResolveCoverImageUrlAsync(

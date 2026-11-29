@@ -67,10 +67,21 @@ internal sealed class GetUploadPresignedUrlHandler(
 }
 
 /// <summary>
-/// Handler xác nhận upload thành công — lưu object key vào Event và xóa cache.
+/// Handler xác nhận upload thành công — xác thực ObjectKey theo whitelist, kiểm tra dung lượng/type trên R2, lưu key và xóa cache.
 /// </summary>
-internal sealed class ConfirmCoverImageUploadHandler(EventsDbContext db, IEventsCacheService? cache = null)
+internal sealed class ConfirmCoverImageUploadHandler(
+    EventsDbContext db,
+    IEventsCacheService? cache = null,
+    IR2StorageService? storageService = null)
 {
+    internal const long MaxCoverImageBytes = 5 * 1024 * 1024;
+    private static readonly HashSet<string> AllowedContentTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+    };
+
     public async Task<Result> HandleAsync(
         Guid eventId,
         Guid organizerId,
@@ -79,6 +90,23 @@ internal sealed class ConfirmCoverImageUploadHandler(EventsDbContext db, IEvents
     {
         if (string.IsNullOrWhiteSpace(objectKey))
             return Result.Validation("ObjectKey không được để trống.");
+
+        var normalizedKey = objectKey.Trim();
+        if (normalizedKey.Contains("..", StringComparison.Ordinal) ||
+            normalizedKey.Contains('\\', StringComparison.Ordinal))
+        {
+            return Result.Validation("ObjectKey không hợp lệ.");
+        }
+
+        var expectedKeys = new HashSet<string>(StringComparer.Ordinal)
+        {
+            $"events/{eventId}/cover.jpg",
+            $"events/{eventId}/cover.png",
+            $"events/{eventId}/cover.webp"
+        };
+
+        if (!expectedKeys.Contains(normalizedKey))
+            return Result.Validation("ObjectKey không đúng định dạng cho sự kiện này.");
 
         var @event = await db.Events
             .FirstOrDefaultAsync(e => e.Id == eventId, cancellationToken);
@@ -89,11 +117,29 @@ internal sealed class ConfirmCoverImageUploadHandler(EventsDbContext db, IEvents
         if (@event.OrganizerId != organizerId)
             return Result.Forbidden("Bạn không có quyền cập nhật ảnh cho sự kiện này.");
 
-        // Validate objectKey đúng format của event này
-        if (!objectKey.StartsWith($"events/{eventId}/", StringComparison.OrdinalIgnoreCase))
-            return Result.Validation("ObjectKey không hợp lệ cho sự kiện này.");
+        if (storageService is not null)
+        {
+            var metadata = await storageService.GetObjectMetadataAsync(normalizedKey, cancellationToken);
+            if (metadata is null)
+            {
+                return Result.Validation("Không tìm thấy tệp ảnh bìa đã tải lên.");
+            }
 
-        @event.SetCoverImage(objectKey);
+            if (metadata.ContentLength <= 0 || metadata.ContentLength > MaxCoverImageBytes)
+            {
+                await storageService.DeleteObjectAsync(normalizedKey, cancellationToken);
+                return Result.Validation("Dung lượng ảnh bìa không hợp lệ hoặc vượt quá 5 MB.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(metadata.ContentType) &&
+                !AllowedContentTypes.Contains(metadata.ContentType))
+            {
+                await storageService.DeleteObjectAsync(normalizedKey, cancellationToken);
+                return Result.Validation("Định dạng ảnh bìa không được hỗ trợ.");
+            }
+        }
+
+        @event.SetCoverImage(normalizedKey);
         await db.SaveChangesAsync(cancellationToken);
 
         if (cache is not null)

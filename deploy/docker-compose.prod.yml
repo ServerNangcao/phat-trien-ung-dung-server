@@ -46,7 +46,7 @@ services:
         limits:
           memory: 128M
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -56,10 +56,11 @@ services:
     image: ${TICKETING_API_IMAGE:-ghcr.io/${GITHUB_REPOSITORY:-owner/ticketing}/ticketing-api:latest}
     restart: always
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8080
+      AllowedHosts: ${ALLOWED_HOSTS:-api.sukienbanve.id.vn;localhost}
       ApplyMigrationsOnStartup: "true"
       ConnectionStrings__DefaultConnection: Host=ticketing-db;Port=5432;Database=${POSTGRES_DB:-ticketing};Username=${POSTGRES_USER:-ticketing_app};Password=${POSTGRES_PASSWORD}
       ConnectionStrings__Redis: ticketing-redis:6379,password=${REDIS_PASSWORD}
@@ -67,6 +68,9 @@ services:
       Jwt__Secret: ${JWT_SECRET}
       Jwt__Issuer: ${JWT_ISSUER:-ticketing-api}
       Jwt__Audience: ${JWT_AUDIENCE:-ticketing-client}
+      Ticketing__QrKey: ${TICKETING_QR_KEY}
+      PasswordReset__HmacSecret: ${PASSWORD_RESET_HMAC_SECRET}
+      Payment__Mode: ${PAYMENT_MODE:-Simulated}
       # Cloudflare R2 S3 Object Storage
       S3__ServiceUrl: ${S3_SERVICE_URL}
       S3__AccessKey: ${S3_ACCESS_KEY}

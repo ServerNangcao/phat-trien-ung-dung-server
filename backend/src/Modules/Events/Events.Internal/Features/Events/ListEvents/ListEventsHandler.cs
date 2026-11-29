@@ -1,4 +1,4 @@
-﻿using Events.Internal.Domain;
+using Events.Internal.Domain;
 using Events.Internal.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Ticketing.SharedKernel;
@@ -72,8 +72,8 @@ internal sealed class ListEventsHandler(EventsDbContext db)
             q = q.Where(e => e.CategoryId == query.CategoryId.Value);
         else if (!string.IsNullOrWhiteSpace(query.Category) && query.Category != "Tất cả")
         {
-            var cat = query.Category.Trim();
-            q = q.Where(e => e.Category.Name == cat || EF.Functions.ILike(e.Category.Name, $"%{cat}%"));
+            var cat = EscapeLikePattern(query.Category.Trim());
+            q = q.Where(e => e.Category.Name == query.Category.Trim() || EF.Functions.ILike(e.Category.Name, $"%{cat}%"));
         }
 
         // Lọc theo thành phố
@@ -89,7 +89,10 @@ internal sealed class ListEventsHandler(EventsDbContext db)
 
         // Full-text search theo title (case-insensitive)
         if (!string.IsNullOrWhiteSpace(query.Search))
-            q = q.Where(e => EF.Functions.ILike(e.Title, $"%{query.Search}%"));
+        {
+            var escapedSearch = EscapeLikePattern(query.Search.Trim());
+            q = q.Where(e => EF.Functions.ILike(e.Title, $"%{escapedSearch}%"));
+        }
 
         // Sắp xếp theo thời gian bắt đầu
         q = q.OrderBy(e => e.StartsAt);
@@ -119,4 +122,9 @@ internal sealed class ListEventsHandler(EventsDbContext db)
             query.Page,
             query.PageSize));
     }
+
+    private static string EscapeLikePattern(string input) =>
+        input.Replace(@"\", @"\\", StringComparison.Ordinal)
+             .Replace("%", @"\%", StringComparison.Ordinal)
+             .Replace("_", @"\_", StringComparison.Ordinal);
 }

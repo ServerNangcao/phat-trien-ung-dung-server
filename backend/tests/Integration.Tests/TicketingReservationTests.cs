@@ -295,5 +295,14 @@ public class TicketingReservationTests : IDisposable
             Guid organizerId,
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<EventBriefDto>>([]);
+
+        public Task AssignStaffAsync(Guid eventId, Guid staffUserId, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task<bool> IsStaffAssignedToEventAsync(Guid eventId, Guid staffUserId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+
+        public Task<IReadOnlyList<Guid>> GetAssignedEventIdsForStaffAsync(Guid staffUserId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<Guid>>(brief is not null ? [brief.Id] : []);
     }
 }

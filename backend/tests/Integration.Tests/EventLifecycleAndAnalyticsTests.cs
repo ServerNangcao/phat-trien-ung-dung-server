@@ -408,6 +408,9 @@ internal sealed class TestTicketingModuleApi(IReadOnlyList<TicketTypeSummaryDto>
     public Task MarkPaymentPendingAsync(Guid id, Guid customerId, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
+    public Task<bool> ConfirmReservationAsync(Guid id, Guid customerId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(true);
+
     public Task ReleaseAsync(Guid id, Guid customerId, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 

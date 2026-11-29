@@ -125,14 +125,22 @@ public sealed class MoMoPaymentService
     /// </summary>
     public bool VerifyIpnSignature(IReadOnlyDictionary<string, string?> ipn, string signature)
     {
+        if (ValidateConfigured() is not null ||
+            string.IsNullOrWhiteSpace(_options.SecretKey) ||
+            string.IsNullOrWhiteSpace(signature))
+        {
+            _logger.LogWarning("MoMo IPN signature verification rejected: missing configuration or signature");
+            return false;
+        }
+
         string Get(string key) => ipn.TryGetValue(key, out var value) ? value ?? string.Empty : string.Empty;
 
         var rawString = $"{_options.AccessKey}${Get("amount")}${Get("extraData")}${Get("message")}${Get("orderId")}" +
                         $"${Get("orderInfo")}${Get("payType")}${_options.PartnerCode}${Get("requestId")}" +
                         $"${Get("responseTime")}${Get("resultCode")}${Get("transId")}";
 
-        var expected = HmacSha256Hex(_options.SecretKey ?? string.Empty, rawString);
-        return FixedTimeEquals(expected, signature ?? string.Empty);
+        var expected = HmacSha256Hex(_options.SecretKey, rawString);
+        return FixedTimeEquals(expected, signature);
     }
 
     /// <summary>Fail when the gateway credentials are absent, naming every missing key.</summary>

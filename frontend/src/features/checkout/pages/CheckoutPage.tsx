@@ -86,8 +86,13 @@ export function CheckoutPage() {
         queryClient.invalidateQueries({ queryKey: ["tickets"] }),
         queryClient.invalidateQueries({ queryKey: ["event", id] }),
       ]);
-      if (isDemoMode) navigate(result.paymentUrl);
-      else window.location.assign(result.paymentUrl);
+      if (isDemoMode) {
+        navigate(result.paymentUrl);
+      } else if (result.paymentUrl.startsWith("/") && !result.paymentUrl.startsWith("//")) {
+        navigate(result.paymentUrl);
+      } else {
+        throw new Error("Đường dẫn thanh toán không hợp lệ.");
+      }
     },
   });
 

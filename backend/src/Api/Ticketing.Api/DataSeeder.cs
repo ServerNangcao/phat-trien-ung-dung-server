@@ -32,8 +32,8 @@ public static class DataSeeder
         {
             logger.LogInformation("[DataSeeder] Bắt đầu kiểm tra và nạp dữ liệu mẫu...");
 
-            var organizerId = await SeedUsersAsync(services, logger);
-            await SeedEventsAndTicketsAsync(services, organizerId, logger);
+            var (organizerId, staffId) = await SeedUsersAsync(services, logger);
+            await SeedEventsAndTicketsAsync(services, organizerId, staffId, logger);
 
             logger.LogInformation("[DataSeeder] Hoàn tất quá trình nạp dữ liệu mẫu.");
         }
@@ -44,7 +44,7 @@ public static class DataSeeder
         }
     }
 
-    private static async Task<Guid> SeedUsersAsync(IServiceProvider services, ILogger logger)
+    private static async Task<(Guid OrganizerId, Guid StaffId)> SeedUsersAsync(IServiceProvider services, ILogger logger)
     {
         var userManager = services.GetRequiredService<UserManager<ApplicationUser>>();
 
@@ -120,10 +120,10 @@ public static class DataSeeder
             }
         }
 
-        return organizer!.Id;
+        return (organizer!.Id, staff!.Id);
     }
 
-    private static async Task SeedEventsAndTicketsAsync(IServiceProvider services, Guid organizerId, ILogger logger)
+    private static async Task SeedEventsAndTicketsAsync(IServiceProvider services, Guid organizerId, Guid staffId, ILogger logger)
     {
         var eventsDb = services.GetRequiredService<EventsDbContext>();
         var ticketingDb = services.GetRequiredService<TicketingDbContext>();
@@ -214,6 +214,7 @@ public static class DataSeeder
         }
 
         eventsDb.Events.AddRange(eventsToInsert);
+        eventsDb.EventStaff.AddRange(eventsToInsert.Select(e => EventStaff.Create(e.Id, staffId)));
         await eventsDb.SaveChangesAsync();
         logger.LogInformation("[DataSeeder] Đã lưu {Count} sự kiện (Status: OnSale).", eventsToInsert.Count);
 

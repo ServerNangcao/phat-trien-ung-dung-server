@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using CheckIn.Contracts;
 using CheckIn.Internal.Domain;
 using CheckIn.Internal.Infrastructure;
+using Events.Contracts;
 using Ticketing.Contracts;
 
 namespace CheckIn.Internal.Application;
@@ -15,15 +16,18 @@ internal sealed class CheckInService : ICheckInModuleApi
     private readonly CheckInDbContext _db;
     private readonly ITicketingModuleApi _ticketingApi;
     private readonly ILogger<CheckInService> _logger;
+    private readonly IEventsModuleApi? _eventsApi;
 
     public CheckInService(
         CheckInDbContext db,
         ITicketingModuleApi ticketingApi,
-        ILogger<CheckInService> logger)
+        ILogger<CheckInService> logger,
+        IEventsModuleApi? eventsApi = null)
     {
         _db = db;
         _ticketingApi = ticketingApi;
         _logger = logger;
+        _eventsApi = eventsApi;
     }
 
     /// <summary>
@@ -91,13 +95,22 @@ internal sealed class CheckInService : ICheckInModuleApi
     /// <summary>
     /// Phân công nhân viên soát vé cho sự kiện.
     /// </summary>
-    public Task AssignStaffAsync(
+    public async Task AssignStaffAsync(
         Guid eventId,
         string staffId,
         CancellationToken cancellationToken = default)
     {
+        if (!Guid.TryParse(staffId, out var staffGuid) || staffGuid == Guid.Empty)
+        {
+            throw new ArgumentException("StaffId phải là một Guid hợp lệ và khác rỗng.", nameof(staffId));
+        }
+
+        if (_eventsApi is not null)
+        {
+            await _eventsApi.AssignStaffAsync(eventId, staffGuid, cancellationToken);
+        }
+
         _logger.LogInformation("Phân công nhân viên {StaffId} cho sự kiện {EventId}", staffId, eventId);
-        return Task.CompletedTask;
     }
 
     /// <summary>

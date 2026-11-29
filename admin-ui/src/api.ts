@@ -52,8 +52,7 @@ const API_BASE = import.meta.env.VITE_ORDERS_API ?? "http://localhost:5001";
 
 function getHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
-  const token = typeof localStorage !== "undefined" ? localStorage.getItem("token") : null;
-  const bearer = token || (import.meta.env?.VITE_API_TOKEN as string | undefined);
+  const bearer = typeof localStorage !== "undefined" ? localStorage.getItem("token") : null;
   if (bearer) {
     headers["Authorization"] = `Bearer ${bearer}`;
   }

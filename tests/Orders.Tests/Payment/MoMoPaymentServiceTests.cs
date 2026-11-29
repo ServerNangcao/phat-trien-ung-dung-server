@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -139,6 +141,47 @@ public class MoMoPaymentServiceTests
         ipn["amount"] = "1";
 
         service.VerifyIpnSignature(ipn, ipn["signature"]!).Should().BeFalse();
+    }
+
+    [Fact]
+    public void VerifyIpnSignature_WhenSecretKeyIsEmpty_AlwaysReturnsFalse()
+    {
+        var service = new MoMoPaymentService(
+            Options.Create(new MoMoOptions()),
+            new StubHttpClientFactory(new HttpClient(new StubHandler(() => (HttpStatusCode.OK, "{}")))),
+            NullLogger<MoMoPaymentService>.Instance);
+
+        var ipn = new Dictionary<string, string?>
+        {
+            ["orderId"] = OrderId.ToString(),
+            ["requestId"] = "req-1",
+            ["amount"] = "250000",
+            ["transId"] = "998877",
+            ["payType"] = "web",
+            ["orderInfo"] = "Ticketing order",
+            ["message"] = "Success",
+            ["responseTime"] = "1730000000000",
+            ["resultCode"] = "0",
+            ["extraData"] = ""
+        };
+        var rawString = $"${ipn["amount"]}${ipn["extraData"]}${ipn["message"]}${ipn["orderId"]}" +
+                        $"${ipn["orderInfo"]}${ipn["payType"]}$${ipn["requestId"]}" +
+                        $"${ipn["responseTime"]}${ipn["resultCode"]}${ipn["transId"]}";
+        var forgedWithEmptyKey = Convert.ToHexString(
+            HMACSHA256.HashData(Array.Empty<byte>(), Encoding.UTF8.GetBytes(rawString))).ToLowerInvariant();
+
+        service.VerifyIpnSignature(ipn, forgedWithEmptyKey).Should().BeFalse();
+    }
+
+    [Fact]
+    public void CsvBuilder_NeutralizesFormulaInjectionPrefixes()
+    {
+        var csv = Ticketing.Modules.Orders.Api.Endpoints.CsvBuilder.Build(
+            ["Name", "Note"],
+            [["=cmd|'/C calc'!A0", "+SUM(1,2)"], ["-1+1", "@SUM(A1)"]]);
+
+        csv.Should().Contain("'=cmd|'/C calc'!A0,\"'+SUM(1,2)\"");
+        csv.Should().Contain("'-1+1,'@SUM(A1)");
     }
 
     private sealed class StubHandler(Func<(HttpStatusCode Status, string Body)> responder) : HttpMessageHandler

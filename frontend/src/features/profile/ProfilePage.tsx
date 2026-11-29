@@ -1,6 +1,6 @@
 import { useState, useEffect, type FormEvent } from "react";
 import { Check, Lock, ReceiptText, ShieldCheck, User } from "lucide-react";
-import { isDemoMode } from "../../api/client";
+import { getAccessToken, isDemoMode } from "../../api/client";
 import { ticketingApi } from "../../api/service";
 import type { UserProfile } from "../../api/types";
 import { StatusBadge } from "../../components/ui/StatusBadge";
@@ -63,7 +63,7 @@ export function ProfilePage() {
 
   useEffect(() => {
     let isMounted = true;
-    if (!isDemoMode && localStorage.getItem("ticketing.accessToken")) {
+    if (!isDemoMode && (getAccessToken() || user)) {
       ticketingApi.auth
         .profile()
         .then((data) => {
@@ -100,7 +100,7 @@ export function ProfilePage() {
     event.preventDefault();
     setSaveLoading(true);
     try {
-      if (!isDemoMode && localStorage.getItem("ticketing.accessToken")) {
+      if (!isDemoMode && (getAccessToken() || user)) {
         await ticketingApi.auth.updateProfile({
           fullName: profile.fullName,
           phoneNumber: profile.phone,

@@ -24,6 +24,10 @@ namespace Identity.Internal.Api;
 internal static class IdentityEndpoints
 {
     internal const string PasswordResetRateLimitPolicy = "auth-password-reset";
+    internal const string LoginRateLimitPolicy = "auth-login";
+    internal const string RegisterRateLimitPolicy = "auth-register";
+    internal const string RefreshRateLimitPolicy = "auth-refresh";
+    internal const string RefreshTokenCookieName = "ticketing_refresh_token";
     private static readonly string[] ValidRoles = ["Customer", "Staff", "Organizer", "Admin"];
 
     public static IEndpointRouteBuilder MapIdentityEndpointsInternal(this IEndpointRouteBuilder app)
@@ -32,12 +36,16 @@ internal static class IdentityEndpoints
             .WithTags("Identity");
 
         // ── Public endpoints (không yêu cầu xác thực) ──
-        group.MapPost("/register", RegisterAsync)
+        group.MapPost("/register", RegisterHttpAsync)
+            .RequireRateLimiting(RegisterRateLimitPolicy)
             .Produces<AuthResponse>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
-        group.MapPost("/login", LoginAsync);
-        group.MapPost("/refresh", RefreshAsync);
+        group.MapPost("/login", LoginAsync)
+            .RequireRateLimiting(LoginRateLimitPolicy);
+        group.MapPost("/refresh", RefreshAsync)
+            .RequireRateLimiting(RefreshRateLimitPolicy);
+        group.MapPost("/logout", LogoutAsync);
         group.MapPost("/forgot-password", ForgotPasswordAsync)
             .RequireRateLimiting(PasswordResetRateLimitPolicy);
         group.MapPost("/reset-password", ResetPasswordAsync)
@@ -54,6 +62,22 @@ internal static class IdentityEndpoints
         group.MapPut("/users/{id:guid}/status", UpdateUserStatusAsync).RequireAuthorization(policy => policy.RequireRole("Admin"));
 
         return app;
+    }
+
+    private static async Task<IResult> RegisterHttpAsync(
+        HttpContext httpContext,
+        RegisterRequest request,
+        IValidator<RegisterRequest> validator,
+        UserManager<ApplicationUser> userManager,
+        JwtTokenService jwtTokenService)
+    {
+        var result = await RegisterAsync(request, validator, userManager, jwtTokenService);
+        if (result is Microsoft.AspNetCore.Http.HttpResults.Created<AuthResponse> created && created.Value is not null)
+        {
+            SetRefreshTokenCookie(httpContext, created.Value.RefreshToken);
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -118,6 +142,7 @@ internal static class IdentityEndpoints
     /// POST /api/identity/login — Đăng nhập bằng email/mật khẩu.
     /// </summary>
     private static async Task<IResult> LoginAsync(
+        HttpContext httpContext,
         LoginRequest request,
         IValidator<LoginRequest> validator,
         UserManager<ApplicationUser> userManager,
@@ -138,39 +163,97 @@ internal static class IdentityEndpoints
             return Result.Unauthorized("Email hoặc mật khẩu không chính xác.").ToHttpResult();
         }
 
-        // 3. Kiểm tra tài khoản bị khóa
+        // 3. Kiểm tra khóa tạm thời do nhập sai nhiều lần
+        if (await userManager.IsLockedOutAsync(user))
+        {
+            return Result.Unauthorized("Tài khoản tạm thời bị khóa do nhập sai nhiều lần. Vui lòng thử lại sau ít phút.").ToHttpResult();
+        }
+
+        // 4. Kiểm tra mật khẩu trước khi kiểm tra trạng thái kích hoạt (tránh lộ trạng thái tài khoản)
+        var passwordValid = await userManager.CheckPasswordAsync(user, request.Password);
+        if (!passwordValid)
+        {
+            await userManager.AccessFailedAsync(user);
+            return Result.Unauthorized("Email hoặc mật khẩu không chính xác.").ToHttpResult();
+        }
+
+        await userManager.ResetAccessFailedCountAsync(user);
+
+        // 5. Kiểm tra tài khoản bị khóa bởi Admin
         if (!user.IsActive)
         {
             return Result.Forbidden("Tài khoản đã bị khóa.").ToHttpResult();
         }
 
-        // 4. Kiểm tra mật khẩu
-        var passwordValid = await userManager.CheckPasswordAsync(user, request.Password);
-        if (!passwordValid)
-        {
-            return Result.Unauthorized("Email hoặc mật khẩu không chính xác.").ToHttpResult();
-        }
-
-        // 5. Sinh token
+        // 6. Sinh token và gắn HttpOnly refresh cookie
         var authResponse = await jwtTokenService.BuildAuthResponseAsync(user);
+        SetRefreshTokenCookie(httpContext, authResponse.RefreshToken);
 
         return Results.Ok(authResponse);
     }
 
     /// <summary>
-    /// POST /api/identity/refresh — Làm mới cặp token (Token Rotation).
+    /// POST /api/identity/refresh — Làm mới cặp token (Token Rotation, đọc cookie hoặc body).
     /// </summary>
     private static async Task<IResult> RefreshAsync(
-        RefreshTokenRequest request,
+        HttpContext httpContext,
         JwtTokenService jwtTokenService)
     {
-        var authResponse = await jwtTokenService.RefreshAsync(request.RefreshToken);
-        if (authResponse is null)
+        var rawToken = httpContext.Request.Cookies[RefreshTokenCookieName];
+        if (string.IsNullOrWhiteSpace(rawToken))
         {
+            try
+            {
+                var body = await httpContext.Request.ReadFromJsonAsync<RefreshTokenRequest>(httpContext.RequestAborted);
+                rawToken = body?.RefreshToken;
+            }
+            catch
+            {
+                rawToken = null;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(rawToken))
+        {
+            ClearRefreshTokenCookie(httpContext);
             return Result.Unauthorized("Refresh token không hợp lệ hoặc đã hết hạn.").ToHttpResult();
         }
 
+        var authResponse = await jwtTokenService.RefreshAsync(rawToken);
+        if (authResponse is null)
+        {
+            ClearRefreshTokenCookie(httpContext);
+            return Result.Unauthorized("Refresh token không hợp lệ hoặc đã hết hạn.").ToHttpResult();
+        }
+
+        SetRefreshTokenCookie(httpContext, authResponse.RefreshToken);
         return Results.Ok(authResponse);
+    }
+
+    /// <summary>
+    /// POST /api/identity/logout — Đăng xuất và thu hồi Refresh Token hiện tại.
+    /// </summary>
+    private static async Task<IResult> LogoutAsync(
+        HttpContext httpContext,
+        JwtTokenService jwtTokenService)
+    {
+        var rawToken = httpContext.Request.Cookies[RefreshTokenCookieName];
+        if (string.IsNullOrWhiteSpace(rawToken))
+        {
+            try
+            {
+                var body = await httpContext.Request.ReadFromJsonAsync<RefreshTokenRequest>(httpContext.RequestAborted);
+                rawToken = body?.RefreshToken;
+            }
+            catch
+            {
+                rawToken = null;
+            }
+        }
+
+        await jwtTokenService.RevokeRefreshTokenAsync(rawToken);
+        ClearRefreshTokenCookie(httpContext);
+        return Results.NoContent();
     }
 
     /// <summary>
@@ -317,8 +400,16 @@ internal static class IdentityEndpoints
     private static async Task<IResult> UpdateUserRoleAsync(
         Guid id,
         UpdateUserRoleRequest request,
-        UserManager<ApplicationUser> userManager)
+        HttpContext httpContext,
+        UserManager<ApplicationUser> userManager,
+        JwtTokenService jwtTokenService)
     {
+        var currentAdminId = GetUserIdFromClaims(httpContext);
+        if (currentAdminId.HasValue && currentAdminId.Value == id)
+        {
+            return Result.Validation("Không thể tự thay đổi vai trò của chính tài khoản đang đăng nhập.").ToHttpResult();
+        }
+
         // 1. Chuẩn hóa và validate tên role
         var normalized = ValidRoles
             .FirstOrDefault(r => r.Equals(request.Role, StringComparison.OrdinalIgnoreCase));
@@ -349,6 +440,9 @@ internal static class IdentityEndpoints
             return Result.Validation(error).ToHttpResult();
         }
 
+        // Thu hồi refresh token để áp dụng vai trò mới ở lần làm mới tiếp theo
+        await jwtTokenService.RevokeAllRefreshTokensAsync(user.Id);
+
         // 4. Trả về thông tin mới
         var roles = await userManager.GetRolesAsync(user);
         return Results.Ok(new AdminUserResponse(
@@ -367,8 +461,16 @@ internal static class IdentityEndpoints
     private static async Task<IResult> UpdateUserStatusAsync(
         Guid id,
         UpdateUserStatusRequest request,
-        UserManager<ApplicationUser> userManager)
+        HttpContext httpContext,
+        UserManager<ApplicationUser> userManager,
+        JwtTokenService jwtTokenService)
     {
+        var currentAdminId = GetUserIdFromClaims(httpContext);
+        if (currentAdminId.HasValue && currentAdminId.Value == id && !request.IsActive)
+        {
+            return Result.Validation("Không thể tự khóa tài khoản đang đăng nhập.").ToHttpResult();
+        }
+
         // 1. Tìm user
         var user = await userManager.FindByIdAsync(id.ToString());
         if (user is null)
@@ -383,6 +485,11 @@ internal static class IdentityEndpoints
         {
             var error = string.Join("; ", updateResult.Errors.Select(e => e.Description));
             return Result.Validation(error).ToHttpResult();
+        }
+
+        if (!request.IsActive)
+        {
+            await jwtTokenService.RevokeAllRefreshTokensAsync(user.Id);
         }
 
         // 3. Trả về thông tin mới
@@ -534,6 +641,29 @@ internal static class IdentityEndpoints
             ?? httpContext.User.FindFirstValue("sub");
 
         return Guid.TryParse(sub, out var userId) ? userId : null;
+    }
+
+    private static void SetRefreshTokenCookie(HttpContext httpContext, string refreshToken)
+    {
+        httpContext.Response.Cookies.Append(RefreshTokenCookieName, refreshToken, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = httpContext.Request.IsHttps,
+            SameSite = SameSiteMode.Strict,
+            Path = "/api/identity",
+            Expires = DateTimeOffset.UtcNow.AddDays(7)
+        });
+    }
+
+    private static void ClearRefreshTokenCookie(HttpContext httpContext)
+    {
+        httpContext.Response.Cookies.Delete(RefreshTokenCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = httpContext.Request.IsHttps,
+            SameSite = SameSiteMode.Strict,
+            Path = "/api/identity"
+        });
     }
 }
 

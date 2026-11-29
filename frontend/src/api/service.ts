@@ -16,6 +16,7 @@ import type {
   ManagedEventStatus,
   ManagedTicketTier,
   MyRefundRequestItem,
+  OrderPaymentDetail,
   OrganizerOrderItem,
   PurchasedTicket,
   RefundRequestItem,
@@ -240,8 +241,26 @@ export const ticketingApi = {
   },
   checkout: async (input: CheckoutInput) => {
     if (isDemoMode) return demoApi.checkout(input);
-    const { data } = await apiClient.post<{ paymentUrl: string }>("/api/orders", input);
+    const { data } = await apiClient.post<{ orderId?: string; paymentUrl: string }>("/api/orders", input);
     return data;
+  },
+  orders: {
+    get: async (orderId: string): Promise<OrderPaymentDetail> => {
+      const { data } = await apiClient.get<OrderPaymentDetail>(`/api/orders/${orderId}`);
+      return data;
+    },
+    confirmMock: async (orderId: string): Promise<{ orderId: string; status: string; redirectUrl: string }> => {
+      const { data } = await apiClient.post<{ orderId: string; status: string; redirectUrl: string }>(
+        `/api/orders/${orderId}/confirm-mock`,
+      );
+      return data;
+    },
+    cancel: async (orderId: string): Promise<{ orderId: string; status: string; redirectUrl: string }> => {
+      const { data } = await apiClient.post<{ orderId: string; status: string; redirectUrl: string }>(
+        `/api/orders/${orderId}/cancel`,
+      );
+      return data;
+    },
   },
   tickets: async (): Promise<PurchasedTicket[]> => {
     if (isDemoMode) return demoApi.tickets();

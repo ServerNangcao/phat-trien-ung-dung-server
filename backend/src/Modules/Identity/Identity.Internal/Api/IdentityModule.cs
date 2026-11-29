@@ -40,6 +40,9 @@ public static class IdentityModule
         services.AddIdentityCore<ApplicationUser>(options =>
         {
             options.User.RequireUniqueEmail = true;
+            options.Lockout.AllowedForNewUsers = true;
+            options.Lockout.MaxFailedAccessAttempts = 5;
+            options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
         })
         .AddRoles<IdentityRole<Guid>>()
         .AddEntityFrameworkStores<IdentityDbContext>()
@@ -47,8 +50,20 @@ public static class IdentityModule
 
         // Cấu hình JWT Authentication
         var jwtSection = configuration.GetSection("Jwt");
-        var secret = jwtSection["Secret"]
-            ?? throw new InvalidOperationException("JWT Secret is not configured.");
+        var secret = jwtSection["Secret"];
+        var env = configuration["ASPNETCORE_ENVIRONMENT"] ?? configuration["DOTNET_ENVIRONMENT"] ?? string.Empty;
+        var isDevOrTest = string.Equals(env, "Development", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(env, "Testing", StringComparison.OrdinalIgnoreCase);
+
+        if (string.IsNullOrWhiteSpace(secret) || Encoding.UTF8.GetByteCount(secret) < 32)
+        {
+            throw new InvalidOperationException("JWT Secret must be configured and contain at least 32 UTF-8 bytes.");
+        }
+
+        if (!isDevOrTest && IsPlaceholderJwtSecret(secret))
+        {
+            throw new InvalidOperationException("Default or placeholder JWT Secret is not allowed outside Development/Testing.");
+        }
 
         services.AddAuthentication(options =>
         {
@@ -84,4 +99,9 @@ public static class IdentityModule
     {
         return app.MapIdentityEndpointsInternal();
     }
+
+    private static bool IsPlaceholderJwtSecret(string secret) =>
+        secret.Contains("SuperSecretKey", StringComparison.OrdinalIgnoreCase) ||
+        secret.Contains("replace_with", StringComparison.OrdinalIgnoreCase) ||
+        secret.Contains("ChangeMe", StringComparison.OrdinalIgnoreCase);
 }

@@ -60,6 +60,24 @@ export interface CheckoutInput {
   phone: string;
 }
 
+export interface OrderPaymentDetail {
+  orderId: string;
+  orderCode: string;
+  eventId: string;
+  eventTitle: string;
+  reservationId: string;
+  totalAmount: number;
+  currency: string;
+  status: string;
+  expiresAt?: string | null;
+  items: Array<{
+    ticketTypeId: string;
+    ticketTypeName: string;
+    unitPrice: number;
+    quantity: number;
+  }>;
+}
+
 export type CheckInStatus = "valid" | "used" | "cancelled" | "invalid";
 
 // ───────────────────────────────────────────────
