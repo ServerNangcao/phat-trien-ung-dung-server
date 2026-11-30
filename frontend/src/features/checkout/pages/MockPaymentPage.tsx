@@ -155,7 +155,7 @@ export function MockPaymentPage() {
         <div className="mt-5 flex items-start gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-[#526066]">
           <ShieldCheck size={16} className="mt-0.5 shrink-0 text-emerald-600" />
           <span>
-            Đây là cổng thanh toán mô phỏng nội bộ. Vé điện tử chỉ được phát hành sau khi bạn xác nhận thanh toán và lượt giữ vé vẫn còn hiệu lực.
+            Vé điện tử chỉ được phát hành sau khi bạn xác nhận thanh toán và lượt giữ vé vẫn còn hiệu lực.
           </span>
         </div>
 
@@ -169,7 +169,7 @@ export function MockPaymentPage() {
             className="btn-primary flex-1 justify-center"
           >
             <CheckCircle2 size={17} />
-            {confirmMutation.isPending ? "Đang xác nhận..." : "Xác nhận thanh toán (Mô phỏng)"}
+            {confirmMutation.isPending ? "Đang xác nhận..." : "Xác nhận thanh toán"}
           </button>
           <button
             type="button"
