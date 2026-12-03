@@ -66,7 +66,7 @@ export function SiteLayout({ user, logout }: SiteLayoutProps) {
                 </button>
               </div>
             ) : (
-              <Link to="/login" className="btn-outline">
+              <Link to="/login" className="btn-primary !px-5 !py-2.5">
                 Đăng nhập
               </Link>
             )}
