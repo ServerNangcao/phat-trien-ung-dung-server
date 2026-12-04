@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Orders.Contracts;
+using Orders.Internal.Application;
 using Orders.Internal.Domain;
 using Orders.Internal.Infrastructure;
 using Ticketing.Contracts;
@@ -42,6 +43,7 @@ public static class OrdersModule
         services.AddModuleValidators(typeof(OrdersModule).Assembly);
 
         services.AddScoped<IOrdersModuleApi, OrdersModuleApi>();
+        services.AddHostedService<OrderExpiryWorker>();
 
         return services;
     }
@@ -187,13 +189,7 @@ public static class OrdersModule
                     ? (firstItem?.TicketTypeName ?? "Vé tiêu chuẩn")
                     : string.Join(", ", o.Items.Select(i => i.TicketTypeName).Distinct());
 
-                var paymentStatus = o.Status switch
-                {
-                    OrderStatus.Paid => "Paid",
-                    OrderStatus.Refunded => "Refunded",
-                    OrderStatus.PaidAfterExpiry => "Refunded",
-                    _ => "Pending"
-                };
+                var paymentStatus = MapPaymentStatus(o.Status);
 
                 return new
                 {
@@ -891,5 +887,15 @@ public static class OrdersModule
     {
         RefundStatus.Refunded => RefundStatus.Approved,
         _ => rawStatus
+    };
+
+    internal static string MapPaymentStatus(string orderStatus) => orderStatus switch
+    {
+        OrderStatus.Paid => "Paid",
+        OrderStatus.Refunded => "Refunded",
+        OrderStatus.PaidAfterExpiry => "Refunded",
+        OrderStatus.Expired => "Expired",
+        OrderStatus.Cancelled => "Cancelled",
+        _ => "Pending"
     };
 }

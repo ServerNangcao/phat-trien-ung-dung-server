@@ -26,7 +26,9 @@ export function OrganizerOrdersPage() {
   });
 
   const [query, setQuery] = useState("");
-  const [paymentFilter, setPaymentFilter] = useState<"ALL" | "Paid" | "Pending" | "Refunded">("ALL");
+  const [paymentFilter, setPaymentFilter] = useState<
+    "ALL" | "Paid" | "Pending" | "Expired" | "Cancelled" | "Refunded"
+  >("ALL");
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -65,7 +67,7 @@ export function OrganizerOrdersPage() {
           />
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {(["ALL", "Paid", "Pending", "Refunded"] as const).map((status) => (
+          {(["ALL", "Paid", "Pending", "Expired", "Cancelled", "Refunded"] as const).map((status) => (
             <button
               key={status}
               type="button"

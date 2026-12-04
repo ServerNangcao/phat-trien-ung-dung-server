@@ -274,7 +274,7 @@ export interface OrganizerOrderItem {
   tierName: string;
   quantity: number;
   totalAmount: number;
-  paymentStatus: "Paid" | "Pending" | "Refunded";
+  paymentStatus: "Paid" | "Pending" | "Refunded" | "Expired" | "Cancelled";
   checkInStatus: "CheckedIn" | "NotCheckedIn";
   createdAt: string;
 }
