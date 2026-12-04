@@ -13,7 +13,7 @@ export function SiteLayout({ user, logout }: SiteLayoutProps) {
   const [mobileMenu, setMobileMenu] = useState(false);
   const isOrganizer = user?.role === "organizer";
   const isAdmin = user?.role === "admin";
-  const canCheckIn = user?.role === "staff" || isOrganizer || isAdmin;
+  const canCheckIn = user?.role === "staff";
 
   return (
     <>

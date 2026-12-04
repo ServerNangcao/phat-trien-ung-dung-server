@@ -142,13 +142,13 @@ public class SecurityRemediationTests : IDisposable
         var staffAssignedUser = MakePrincipal(assignedStaffId, "Staff");
         var staffUnassignedUser = MakePrincipal(unassignedStaffId, "Staff");
         var ownerOrganizerUser = MakePrincipal(organizerId, "Organizer");
-        var otherOrganizerUser = MakePrincipal(Guid.NewGuid(), "Organizer");
+        var adminUser = MakePrincipal(Guid.NewGuid(), "Admin");
         var customerUser = MakePrincipal(customerId, "Customer");
 
         Assert.True(await CheckInModule.CanAccessEventForCheckInAsync(staffAssignedUser, assignedStaffId, ev.Id, eventsApi, CancellationToken.None));
         Assert.False(await CheckInModule.CanAccessEventForCheckInAsync(staffUnassignedUser, unassignedStaffId, ev.Id, eventsApi, CancellationToken.None));
-        Assert.True(await CheckInModule.CanAccessEventForCheckInAsync(ownerOrganizerUser, organizerId, ev.Id, eventsApi, CancellationToken.None));
-        Assert.False(await CheckInModule.CanAccessEventForCheckInAsync(otherOrganizerUser, Guid.NewGuid(), ev.Id, eventsApi, CancellationToken.None));
+        Assert.False(await CheckInModule.CanAccessEventForCheckInAsync(ownerOrganizerUser, organizerId, ev.Id, eventsApi, CancellationToken.None));
+        Assert.False(await CheckInModule.CanAccessEventForCheckInAsync(adminUser, Guid.NewGuid(), ev.Id, eventsApi, CancellationToken.None));
         Assert.False(await CheckInModule.CanAccessEventForCheckInAsync(customerUser, customerId, ev.Id, eventsApi, CancellationToken.None));
     }
 

@@ -67,9 +67,9 @@ public static class CheckInModule
         group.MapPost("/check-in/scan", ScanAsync)
             .WithName("CheckInTicketScan")
             .WithTags("CheckIn")
-            .RequireAuthorization(p => p.RequireRole(StaffRole, OrganizerRole, AdminRole));
+            .RequireAuthorization(p => p.RequireRole(StaffRole));
 
-        // 2. Thống kê tổng lượt check-in trong phạm vi quyền của nhân viên/BTC/Admin: GET /api/check-in/count
+        // 2. Thống kê tổng lượt check-in trong phạm vi quyền của nhân viên soát vé: GET /api/check-in/count
         group.MapGet("/check-in/count", async (
             HttpContext context,
             IEventsModuleApi eventsApi,
@@ -82,17 +82,15 @@ public static class CheckInModule
             }
 
             var accessibleIds = await GetAccessibleEventIdsAsync(context.User, currentUserId, eventsApi, ct);
-            var count = accessibleIds is null
-                ? await checkInDb.CheckInLogs.CountAsync(l => l.Result == "Valid", ct)
-                : accessibleIds.Count == 0
-                    ? 0
-                    : await checkInDb.CheckInLogs.CountAsync(l => l.Result == "Valid" && accessibleIds.Contains(l.EventId), ct);
+            var count = accessibleIds.Count == 0
+                ? 0
+                : await checkInDb.CheckInLogs.CountAsync(l => l.Result == "Valid" && accessibleIds.Contains(l.EventId), ct);
 
             return Results.Ok(new { count });
         })
         .WithName("GetGlobalCheckedInCount")
         .WithTags("CheckIn")
-        .RequireAuthorization(p => p.RequireRole(StaffRole, OrganizerRole, AdminRole));
+        .RequireAuthorization(p => p.RequireRole(StaffRole));
 
         // 3. FR-20: Quét mã QR soát vé tại cổng
         group.MapPost("/checkin", async (
@@ -126,7 +124,7 @@ public static class CheckInModule
         })
         .WithName("CheckInTicket")
         .WithTags("CheckIn")
-        .RequireAuthorization(p => p.RequireRole(StaffRole, OrganizerRole, AdminRole))
+        .RequireAuthorization(p => p.RequireRole(StaffRole))
         .Produces<CheckInResultDto>(StatusCodes.Status200OK);
 
         // 4. FR-21: Thống kê số lượng người tham dự đã vào cổng thời gian thực
@@ -152,14 +150,14 @@ public static class CheckInModule
         })
         .WithName("GetCheckedInCount")
         .WithTags("CheckIn")
-        .RequireAuthorization(p => p.RequireRole(StaffRole, OrganizerRole, AdminRole))
+        .RequireAuthorization(p => p.RequireRole(StaffRole))
         .Produces(StatusCodes.Status200OK);
 
-        // 5. Danh sách sự kiện Staff / Organizer / Admin được phép soát vé: GET /api/check-in/my-events
+        // 5. Danh sách sự kiện Staff được phân công soát vé: GET /api/check-in/my-events
         group.MapGet("/check-in/my-events", GetMyEventsAsync)
             .WithName("GetCheckInMyEvents")
             .WithTags("CheckIn")
-            .RequireAuthorization(p => p.RequireRole(StaffRole, OrganizerRole, AdminRole));
+            .RequireAuthorization(p => p.RequireRole(StaffRole));
 
         // 6. Danh sách nhân viên soát vé đã phân công cho sự kiện
         group.MapGet("/events/{eventId:guid}/staff", GetEventStaffAsync)
@@ -196,38 +194,19 @@ public static class CheckInModule
             return Results.Unauthorized();
         }
 
-        var eventsMap = new Dictionary<Guid, EventBriefDto>();
-
-        if (context.User.IsInRole(AdminRole))
+        if (!context.User.IsInRole(StaffRole))
         {
-            var onSaleEvents = await eventsApi.GetOnSaleEventsAsync(ct);
-            foreach (var ev in onSaleEvents)
-            {
-                eventsMap[ev.Id] = ev;
-            }
+            return Results.Ok(Array.Empty<object>());
         }
-        else
-        {
-            if (context.User.IsInRole(OrganizerRole))
-            {
-                var orgEvents = await eventsApi.GetEventsByOrganizerAsync(currentUserId, ct);
-                foreach (var ev in orgEvents)
-                {
-                    eventsMap[ev.Id] = ev;
-                }
-            }
 
-            if (context.User.IsInRole(StaffRole))
+        var eventsMap = new Dictionary<Guid, EventBriefDto>();
+        var assignedIds = await eventsApi.GetAssignedEventIdsForStaffAsync(currentUserId, ct);
+        if (assignedIds.Count > 0)
+        {
+            var assignedMap = await eventsApi.GetEventsByIdsAsync(assignedIds, ct);
+            foreach (var (id, ev) in assignedMap)
             {
-                var assignedIds = await eventsApi.GetAssignedEventIdsForStaffAsync(currentUserId, ct);
-                if (assignedIds.Count > 0)
-                {
-                    var assignedMap = await eventsApi.GetEventsByIdsAsync(assignedIds, ct);
-                    foreach (var (id, ev) in assignedMap)
-                    {
-                        eventsMap[id] = ev;
-                    }
-                }
+                eventsMap[id] = ev;
             }
         }
 
@@ -534,59 +513,25 @@ public static class CheckInModule
         IEventsModuleApi eventsApi,
         CancellationToken ct)
     {
-        if (user.IsInRole(AdminRole))
+        if (!user.IsInRole(StaffRole))
         {
-            return true;
+            return false;
         }
 
-        if (user.IsInRole(OrganizerRole))
-        {
-            var ev = await eventsApi.GetEventByIdAsync(eventId, ct);
-            if (ev is not null && ev.OrganizerId == currentUserId)
-            {
-                return true;
-            }
-        }
-
-        if (user.IsInRole(StaffRole))
-        {
-            return await eventsApi.IsStaffAssignedToEventAsync(eventId, currentUserId, ct);
-        }
-
-        return false;
+        return await eventsApi.IsStaffAssignedToEventAsync(eventId, currentUserId, ct);
     }
 
-    private static async Task<IReadOnlyList<Guid>?> GetAccessibleEventIdsAsync(
+    private static async Task<IReadOnlyList<Guid>> GetAccessibleEventIdsAsync(
         ClaimsPrincipal user,
         Guid currentUserId,
         IEventsModuleApi eventsApi,
         CancellationToken ct)
     {
-        if (user.IsInRole(AdminRole))
+        if (!user.IsInRole(StaffRole))
         {
-            return null;
+            return Array.Empty<Guid>();
         }
 
-        var accessible = new HashSet<Guid>();
-
-        if (user.IsInRole(OrganizerRole))
-        {
-            var orgEvents = await eventsApi.GetEventsByOrganizerAsync(currentUserId, ct);
-            foreach (var ev in orgEvents)
-            {
-                accessible.Add(ev.Id);
-            }
-        }
-
-        if (user.IsInRole(StaffRole))
-        {
-            var assignedIds = await eventsApi.GetAssignedEventIdsForStaffAsync(currentUserId, ct);
-            foreach (var id in assignedIds)
-            {
-                accessible.Add(id);
-            }
-        }
-
-        return accessible.ToList();
+        return await eventsApi.GetAssignedEventIdsForStaffAsync(currentUserId, ct);
     }
 }

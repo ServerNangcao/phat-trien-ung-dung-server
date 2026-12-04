@@ -152,7 +152,7 @@ function App() {
           <Route
             path="/staff/check-in"
             element={
-              <RequireRole role={["staff", "organizer", "admin"]} user={session.user}>
+              <RequireRole role="staff" user={session.user}>
                 <StaffCheckInPage user={session.user!} logout={session.logout} />
               </RequireRole>
             }
