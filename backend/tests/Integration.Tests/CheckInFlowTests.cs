@@ -188,8 +188,7 @@ public class CheckInFlowTests : IDisposable
         var statusResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
         Assert.Equal(StatusCodes.Status200OK, statusResult.StatusCode);
         var valueResult = Assert.IsAssignableFrom<IValueHttpResult>(result);
-        var json = JsonSerializer.Serialize(valueResult.Value);
-        return JsonDocument.Parse(json).RootElement.Clone();
+        return JsonSerializer.SerializeToElement(valueResult.Value);
     }
 
     [Fact]
