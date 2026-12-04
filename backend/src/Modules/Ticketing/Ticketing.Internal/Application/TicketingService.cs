@@ -349,25 +349,60 @@ internal sealed class TicketingService : ITicketingModuleApi
             return RedeemTicketResult.Invalid("Mã QR không hợp lệ, bị giả mạo hoặc không thuộc sự kiện này.");
         }
 
+        return await RedeemTicketCoreAsync(
+            _db.Tickets.Where(t => t.Id == ticketId && t.EventId == eventId),
+            staffId,
+            "Không tìm thấy thông tin vé trong hệ thống.",
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Soát vé nguyên tử bằng mã vé ngắn (TK-...) theo sự kiện đã chọn.
+    /// </summary>
+    public async Task<RedeemTicketResult> RedeemTicketByCodeAsync(
+        string ticketCode,
+        Guid eventId,
+        string staffId,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedCode = ticketCode?.Trim().ToUpperInvariant() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(normalizedCode) || eventId == Guid.Empty)
+        {
+            return RedeemTicketResult.Invalid("Mã vé hoặc sự kiện không hợp lệ.");
+        }
+
+        return await RedeemTicketCoreAsync(
+            _db.Tickets.Where(t => t.Code == normalizedCode && t.EventId == eventId),
+            staffId,
+            "Không tìm thấy vé với mã này trong sự kiện đã chọn.",
+            cancellationToken);
+    }
+
+    private async Task<RedeemTicketResult> RedeemTicketCoreAsync(
+        IQueryable<Ticket> ticketQuery,
+        string staffId,
+        string notFoundMessage,
+        CancellationToken cancellationToken)
+    {
         Guid? staffGuid = Guid.TryParse(staffId, out var parsedGuid) ? parsedGuid : null;
 
-        // 2. Cập nhật nguyên tử trạng thái sang 'Used' CHỈ KHI trạng thái đang là 'Valid'
-        var rowsUpdated = await _db.Tickets
-            .Where(t => t.Id == ticketId && t.EventId == eventId && t.Status == TicketStatus.Valid)
+        // Cập nhật nguyên tử trạng thái sang 'Used' CHỈ KHI trạng thái đang là 'Valid'
+        var rowsUpdated = await ticketQuery
+            .Where(t => t.Status == TicketStatus.Valid)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(t => t.Status, TicketStatus.Used)
                 .SetProperty(t => t.UsedAt, DateTime.UtcNow)
                 .SetProperty(t => t.UsedByStaffId, staffGuid)
                 .SetProperty(t => t.UpdatedAt, DateTime.UtcNow), cancellationToken);
 
-        var ticket = await _db.Tickets
+        var ticket = await ticketQuery
             .AsNoTracking()
             .Include(t => t.TicketType)
-            .FirstOrDefaultAsync(t => t.Id == ticketId && t.EventId == eventId, cancellationToken);
+            .FirstOrDefaultAsync(cancellationToken);
 
         if (ticket is null)
         {
-            return RedeemTicketResult.Invalid("Không tìm thấy thông tin vé trong hệ thống.");
+            return RedeemTicketResult.Invalid(notFoundMessage);
         }
 
         var ticketTypeName = ticket.TicketType?.Name ?? "Vé";
@@ -379,12 +414,19 @@ internal sealed class TicketingService : ITicketingModuleApi
             return RedeemTicketResult.Valid(ticket.Id, ticket.Code, ticketTypeName);
         }
 
-        // 3. Nếu không cập nhật được và trạng thái đã là 'Used' -> Báo vé đã sử dụng (chống quay vòng vé)
+        // Nếu không cập nhật được và trạng thái đã là 'Used' -> Báo vé đã sử dụng (chống quay vòng vé)
         if (ticket.Status == TicketStatus.Used)
         {
             _logger.LogWarning("Phát hiện vé đã qua cổng trước đó: {TicketId} ({Code}), used at {UsedAt}",
                 ticket.Id, ticket.Code, ticket.UsedAt);
-            return RedeemTicketResult.AlreadyUsed(ticket.Code, ticket.UsedAt ?? DateTime.UtcNow);
+            return RedeemTicketResult.AlreadyUsed(ticket.Id, ticket.Code, ticketTypeName, ticket.UsedAt ?? DateTime.UtcNow);
+        }
+
+        if (ticket.Status == TicketStatus.Cancelled)
+        {
+            _logger.LogWarning("Phát hiện vé đã bị hủy: {TicketId} ({Code})",
+                ticket.Id, ticket.Code);
+            return RedeemTicketResult.Cancelled(ticket.Id, ticket.Code, ticketTypeName);
         }
 
         return RedeemTicketResult.Invalid($"Trạng thái vé không hợp lệ: {ticket.Status}");

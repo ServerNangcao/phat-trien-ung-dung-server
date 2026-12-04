@@ -11,7 +11,7 @@ internal sealed class CheckInLogConfiguration : IEntityTypeConfiguration<CheckIn
         builder.ToTable("CheckInLogs", t =>
         {
             t.HasCheckConstraint("ck_checkinlogs_result",
-                "\"Result\" IN ('Valid', 'AlreadyUsed', 'Invalid')");
+                "\"Result\" IN ('Valid', 'AlreadyUsed', 'Invalid', 'Cancelled')");
         });
 
         builder.HasKey(x => x.Id);

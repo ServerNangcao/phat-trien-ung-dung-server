@@ -423,6 +423,9 @@ internal sealed class TestTicketingModuleApi(IReadOnlyList<TicketTypeSummaryDto>
     public Task<RedeemTicketResult> RedeemTicketAsync(string qrPayload, Guid eventId, string staffId, CancellationToken cancellationToken = default) =>
         Task.FromResult(RedeemTicketResult.Valid(Guid.NewGuid(), qrPayload, "VIP"));
 
+    public Task<RedeemTicketResult> RedeemTicketByCodeAsync(string ticketCode, Guid eventId, string staffId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(RedeemTicketResult.Valid(Guid.NewGuid(), ticketCode, "VIP"));
+
     public Task<IReadOnlyList<TicketDto>> GetTicketsByOrderIdsAsync(IEnumerable<Guid> orderIds, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<TicketDto>>([]);
 

@@ -6,11 +6,12 @@ import type {
   AdminUserItem,
   AuthResponse,
   CategoryDto,
-  CheckInStatus,
+  CheckInScanResponse,
   CheckoutInput,
   CreateOrganizerEventInput,
   CreateTicketTypeInput,
   EventItem,
+  EventStaffItem,
   LoginRequest,
   ManagedEvent,
   ManagedEventStatus,
@@ -22,6 +23,7 @@ import type {
   RefundRequestItem,
   RegisterRequest,
   Reservation,
+  StaffEvent,
   TicketTier,
   UserProfileResponse,
   UserRole,
@@ -108,25 +110,25 @@ function normalizeEvent(raw: any, options?: { useFallbackTiers?: boolean }): Eve
     existingTiers.length > 0 || !useFallbackTiers
       ? existingTiers
       : [
-          {
-            id: "standard",
-            name: "Vé tiêu chuẩn",
-            price: minPrice || 250000,
-            remaining: 100,
-            description: "Khu vực tiêu chuẩn, tự do vị trí",
-          },
-          ...(maxPrice > minPrice
-            ? [
-                {
-                  id: "vip",
-                  name: "Vé VIP",
-                  price: maxPrice,
-                  remaining: 30,
-                  description: "Khu vực ưu tiên đặc biệt, góc nhìn đẹp",
-                },
-              ]
-            : []),
-        ];
+        {
+          id: "standard",
+          name: "Vé tiêu chuẩn",
+          price: minPrice || 250000,
+          remaining: 100,
+          description: "Khu vực tiêu chuẩn, tự do vị trí",
+        },
+        ...(maxPrice > minPrice
+          ? [
+            {
+              id: "vip",
+              name: "Vé VIP",
+              price: maxPrice,
+              remaining: 30,
+              description: "Khu vực ưu tiên đặc biệt, góc nhìn đẹp",
+            },
+          ]
+          : []),
+      ];
 
   const seed = (raw.id || raw.slug || "").toString();
   const hash = seed.split("").reduce((acc: number, char: string) => acc + char.charCodeAt(0), 0);
@@ -282,13 +284,26 @@ export const ticketingApi = {
       status: ((t.status || "valid").toLowerCase() === "used" ? "used" : (t.status || "valid").toLowerCase() === "cancelled" ? "cancelled" : "valid") as "valid" | "used" | "cancelled",
     }));
   },
-  checkIn: async (code: string) => {
-    if (isDemoMode) return demoApi.checkIn(code);
-    const { data } = await apiClient.post<{ status: CheckInStatus; count: number }>("/api/check-in/scan", { code });
+  checkIn: async (code: string, eventId?: string, gate?: string): Promise<CheckInScanResponse> => {
+    if (isDemoMode) return demoApi.checkIn(code, eventId, gate);
+    const { data } = await apiClient.post<CheckInScanResponse>("/api/check-in/scan", {
+      code,
+      eventId: eventId || undefined,
+      gate: gate?.trim() || undefined,
+    });
     return data;
   },
-  checkInCount: async () => {
-    if (isDemoMode) return demoApi.checkInCount();
+  checkInEvents: async (): Promise<StaffEvent[]> => {
+    if (isDemoMode) return demoApi.checkInEvents();
+    const { data } = await apiClient.get<StaffEvent[]>("/api/check-in/my-events");
+    return Array.isArray(data) ? data : [];
+  },
+  checkInCount: async (eventId?: string): Promise<number> => {
+    if (isDemoMode) return demoApi.checkInCount(eventId);
+    if (eventId) {
+      const { data } = await apiClient.get<{ eventId: string; checkedInCount: number }>(`/api/checkin/${eventId}/count`);
+      return data.checkedInCount;
+    }
     const { data } = await apiClient.get<{ count: number }>("/api/check-in/count");
     return data.count;
   },
@@ -462,6 +477,25 @@ export const ticketingApi = {
       if (isDemoMode) return platformDemoApi.getOrders();
       const { data } = await apiClient.get<OrganizerOrderItem[]>("/api/orders/organizer", { params });
       return Array.isArray(data) ? data : [];
+    },
+    getEventStaff: async (eventId: string): Promise<EventStaffItem[]> => {
+      if (isDemoMode) return platformDemoApi.getEventStaff(eventId);
+      const { data } = await apiClient.get<EventStaffItem[]>(`/api/events/${eventId}/staff`);
+      return Array.isArray(data) ? data : [];
+    },
+    assignStaff: async (eventId: string, email: string): Promise<void> => {
+      if (isDemoMode) {
+        platformDemoApi.assignEventStaff(eventId, email);
+        return;
+      }
+      await apiClient.post(`/api/events/${eventId}/staff`, { email: email.trim() });
+    },
+    unassignStaff: async (eventId: string, staffId: string): Promise<void> => {
+      if (isDemoMode) {
+        platformDemoApi.unassignEventStaff(eventId, staffId);
+        return;
+      }
+      await apiClient.delete(`/api/events/${eventId}/staff/${staffId}`);
     },
   },
   adminEvents: {

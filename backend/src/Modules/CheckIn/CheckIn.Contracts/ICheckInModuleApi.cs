@@ -7,7 +7,8 @@ public sealed record CheckInResultDto(
     Guid? TicketId,
     string? TicketTypeName,
     DateTime? ScannedAtUtc,
-    string Message);
+    string Message,
+    DateTime? FirstUsedAtUtc = null);
 
 public sealed record EventCheckInSummaryDto(
     Guid EventId,

@@ -1,4 +1,5 @@
 using System.Text;
+using Identity.Contracts;
 using Identity.Internal.Application.Services;
 using Identity.Internal.Domain;
 using Identity.Internal.Infrastructure;
@@ -89,6 +90,7 @@ public static class IdentityModule
         services.Configure<PasswordResetOptions>(configuration.GetSection(PasswordResetOptions.SectionName));
         services.AddScoped<JwtTokenService>();
         services.AddScoped<PasswordResetOtpService>();
+        services.AddScoped<IIdentityModuleApi, IdentityModuleApi>();
 
         services.AddModuleValidators(typeof(IdentityModule).Assembly);
 

@@ -63,4 +63,25 @@ public interface IEventsModuleApi
     Task<IReadOnlyList<Guid>> GetAssignedEventIdsForStaffAsync(
         Guid staffUserId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lấy danh sách các sự kiện đang mở bán (OnSale).
+    /// </summary>
+    Task<IReadOnlyList<EventBriefDto>> GetOnSaleEventsAsync(
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lấy danh sách StaffUserId đã được phân công cho sự kiện.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> GetAssignedStaffIdsAsync(
+        Guid eventId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gỡ phân công nhân viên soát vé khỏi sự kiện (idempotent).
+    /// </summary>
+    Task UnassignStaffAsync(
+        Guid eventId,
+        Guid staffUserId,
+        CancellationToken cancellationToken = default);
 }

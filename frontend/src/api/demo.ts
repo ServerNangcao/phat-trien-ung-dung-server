@@ -1,4 +1,4 @@
-import { EVENT_PAGE_SIZE, type CheckoutInput, type EventItem, type ManagedEvent, type PurchasedTicket, type Reservation } from "./types";
+import { EVENT_PAGE_SIZE, type CheckInScanResponse, type CheckoutInput, type EventItem, type ManagedEvent, type PurchasedTicket, type Reservation, type StaffEvent } from "./types";
 
 const events: EventItem[] = [
   {
@@ -418,21 +418,106 @@ export const demoApi = {
     await delay(100);
     return JSON.parse(localStorage.getItem(ticketsKey) ?? "[]") as PurchasedTicket[];
   },
-  async checkIn(code: string) {
+  async checkInEvents(): Promise<StaffEvent[]> {
+    await delay(60);
     const tickets = JSON.parse(localStorage.getItem(ticketsKey) ?? "[]") as PurchasedTicket[];
-    const index = tickets.findIndex((ticket) => ticket.code === code);
-    if (index < 0) return { status: "invalid" as const, count: this.getCheckInCount() };
-    if (tickets[index].status === "used") return { status: "used" as const, count: this.getCheckInCount() };
-    if (tickets[index].status === "cancelled") return { status: "cancelled" as const, count: this.getCheckInCount() };
-    tickets[index] = { ...tickets[index], status: "used" };
+    const eventMap = new Map<string, EventItem>();
+    eventMap.set(events[0].id, events[0]);
+    for (const ticket of tickets) {
+      const matched = events.find((e) => e.id === ticket.eventId);
+      if (matched) eventMap.set(matched.id, matched);
+    }
+
+    return Array.from(eventMap.values()).map((ev) => {
+      const evTickets = tickets.filter((t) => t.eventId === ev.id && t.status !== "cancelled");
+      return {
+        id: ev.id,
+        title: ev.title,
+        startsAt: `${ev.date}T${ev.time}:00`,
+        venueName: ev.venue,
+        venueCity: ev.location,
+        status: "OnSale",
+        checkedInCount: this.getCheckInCount(ev.id),
+        totalIssued: Math.max(300, evTickets.length + 300),
+      };
+    });
+  },
+  async checkIn(code: string, eventId?: string, _gate?: string): Promise<CheckInScanResponse> {
+    const trimmed = code.trim();
+    const tickets = JSON.parse(localStorage.getItem(ticketsKey) ?? "[]") as PurchasedTicket[];
+    const index = tickets.findIndex((ticket) => ticket.code.toUpperCase() === trimmed.toUpperCase());
+    const targetEventId = eventId || events[0].id;
+    const eventTicketsCount = tickets.filter((t) => t.eventId === targetEventId && t.status !== "cancelled").length;
+    const totalIssued = Math.max(300, eventTicketsCount + 300);
+
+    if (index < 0) {
+      return {
+        status: "invalid",
+        count: this.getCheckInCount(targetEventId),
+        totalIssued,
+        message: "Kiểm tra lại mã hoặc liên hệ quản lý.",
+      };
+    }
+
+    const ticket = tickets[index];
+    if (eventId && ticket.eventId !== eventId) {
+      return {
+        status: "wrong_event",
+        count: this.getCheckInCount(eventId),
+        totalIssued,
+        message: "Vé thuộc sự kiện khác",
+      };
+    }
+
+    if (ticket.status === "cancelled") {
+      return {
+        status: "cancelled",
+        count: this.getCheckInCount(targetEventId),
+        totalIssued,
+        ticketTypeName: ticket.tierName,
+        message: "Vé đã bị hủy",
+      };
+    }
+
+    if (ticket.status === "used") {
+      return {
+        status: "used",
+        count: this.getCheckInCount(targetEventId),
+        totalIssued,
+        ticketTypeName: ticket.tierName,
+        firstUsedAt: ticket.usedAt ?? new Date().toISOString(),
+        message: "Mã vé này đã được check-in trước đó.",
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    tickets[index] = { ...ticket, status: "used", usedAt: nowIso };
     localStorage.setItem(ticketsKey, JSON.stringify(tickets));
-    localStorage.setItem(countKey, String(this.getCheckInCount() + 1));
-    return { status: "valid" as const, count: this.getCheckInCount() };
+
+    const nextCount = this.getCheckInCount(targetEventId) + 1;
+    localStorage.setItem(`${countKey}.${targetEventId}`, String(nextCount));
+    if (targetEventId === events[0].id) {
+      localStorage.setItem(countKey, String(nextCount));
+    }
+
+    return {
+      status: "valid",
+      count: nextCount,
+      totalIssued,
+      ticketTypeName: ticket.tierName,
+      checkedInAt: nowIso,
+      message: "Vé hợp lệ",
+    };
   },
-  async checkInCount() {
-    return this.getCheckInCount();
+  async checkInCount(eventId?: string) {
+    return this.getCheckInCount(eventId);
   },
-  getCheckInCount() {
+  getCheckInCount(eventId?: string) {
+    if (eventId) {
+      const perEvent = localStorage.getItem(`${countKey}.${eventId}`);
+      if (perEvent !== null) return Number(perEvent);
+      return eventId === events[0].id ? Number(localStorage.getItem(countKey) ?? 128) : 0;
+    }
     return Number(localStorage.getItem(countKey) ?? 128);
   },
 };

@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import { BarChart3, Layers, PlusCircle, Users } from "lucide-react";
+import { BarChart3, Layers, PlusCircle, UserCheck, Users } from "lucide-react";
 
 const TABS = [
   { to: "/organizer/analytics", label: "Doanh thu & Phân tích", icon: BarChart3 },
   { to: "/organizer/builder", label: "Tạo sự kiện", icon: PlusCircle },
   { to: "/organizer/inventory", label: "Hạng vé & Giữ chỗ 10p", icon: Layers },
   { to: "/organizer/orders", label: "Đơn hàng & Tham dự", icon: Users },
+  { to: "/organizer/staff", label: "Nhân viên soát vé", icon: UserCheck },
 ];
 
 export function OrganizerLayout({

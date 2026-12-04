@@ -51,6 +51,7 @@ export interface PurchasedTicket {
   holderName: string;
   code: string;
   status: "valid" | "used" | "cancelled";
+  usedAt?: string;
 }
 
 export interface CheckoutInput {
@@ -78,7 +79,28 @@ export interface OrderPaymentDetail {
   }>;
 }
 
-export type CheckInStatus = "valid" | "used" | "cancelled" | "invalid";
+export type CheckInStatus = "valid" | "used" | "cancelled" | "invalid" | "wrong_event";
+
+export interface CheckInScanResponse {
+  status: CheckInStatus;
+  count: number;
+  totalIssued?: number;
+  message?: string;
+  ticketTypeName?: string | null;
+  checkedInAt?: string | null;
+  firstUsedAt?: string | null;
+}
+
+export interface StaffEvent {
+  id: string;
+  title: string;
+  startsAt: string;
+  venueName: string;
+  venueCity: string;
+  status: string;
+  checkedInCount: number;
+  totalIssued: number;
+}
 
 // ───────────────────────────────────────────────
 // Identity & Authentication Types
@@ -289,4 +311,11 @@ export interface AdminUserItem {
   role: UserRole;
   status: "Active" | "Locked";
   createdAt: string;
+}
+
+export interface EventStaffItem {
+  staffId: string;
+  email: string;
+  fullName: string;
+  isActive: boolean;
 }

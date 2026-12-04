@@ -1,6 +1,7 @@
 import type {
   AdminUserItem,
   EventCategory,
+  EventStaffItem,
   ManagedEvent,
   ManagedTicketTier,
   OrganizerOrderItem,
@@ -14,6 +15,7 @@ const MANAGED_EVENTS_KEY = "ticketing.platform.managedEvents";
 const ORDERS_KEY = "ticketing.platform.orders";
 const REFUNDS_KEY = "ticketing.platform.refunds";
 const USERS_KEY = "ticketing.platform.users";
+const EVENT_STAFF_KEY = "ticketing.platform.eventStaff";
 
 const DEFAULT_PROFILE: UserProfile = {
   fullName: "Nguyễn Minh Anh",
@@ -346,5 +348,53 @@ export const platformDemoApi = {
       u.id === id ? { ...u, status: u.status === "Active" ? ("Locked" as const) : ("Active" as const) } : u,
     );
     return writeStore(USERS_KEY, next);
+  },
+
+  getEventStaff: (eventId: string): EventStaffItem[] => {
+    const map = readStore<Record<string, string[]>>(EVENT_STAFF_KEY, { "midnight-jazz": ["usr-03"] });
+    const staffIds = map[eventId] ?? [];
+    const users = platformDemoApi.getUsers();
+    return staffIds
+      .map((id) => users.find((u) => u.id === id))
+      .filter((u): u is AdminUserItem => Boolean(u))
+      .map((u) => ({
+        staffId: u.id,
+        email: u.email,
+        fullName: u.name,
+        isActive: u.status === "Active",
+      }));
+  },
+  assignEventStaff: (eventId: string, email: string): EventStaffItem[] => {
+    const events = platformDemoApi.getManagedEvents();
+    const targetEvent = events.find((e) => e.id === eventId);
+    if (targetEvent && (targetEvent.status === "Cancelled" || targetEvent.status === "Ended")) {
+      throw Object.assign(new Error("Không thể phân công nhân viên cho sự kiện đã hủy hoặc đã kết thúc."), {
+        status: 409,
+      });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const users = platformDemoApi.getUsers();
+    const user = users.find((u) => u.email.toLowerCase() === normalizedEmail);
+    if (!user) {
+      throw Object.assign(new Error("Không tìm thấy người dùng với email này."), { status: 404 });
+    }
+
+    if (user.status !== "Active" || String(user.role).toLowerCase() !== "staff") {
+      throw Object.assign(new Error("Người dùng phải đang hoạt động và có vai trò Staff."), { status: 422 });
+    }
+
+    const map = readStore<Record<string, string[]>>(EVENT_STAFF_KEY, { "midnight-jazz": ["usr-03"] });
+    const current = map[eventId] ?? [];
+    if (!current.includes(user.id)) {
+      writeStore(EVENT_STAFF_KEY, { ...map, [eventId]: [...current, user.id] });
+    }
+    return platformDemoApi.getEventStaff(eventId);
+  },
+  unassignEventStaff: (eventId: string, staffId: string): EventStaffItem[] => {
+    const map = readStore<Record<string, string[]>>(EVENT_STAFF_KEY, { "midnight-jazz": ["usr-03"] });
+    const current = map[eventId] ?? [];
+    writeStore(EVENT_STAFF_KEY, { ...map, [eventId]: current.filter((id) => id !== staffId) });
+    return platformDemoApi.getEventStaff(eventId);
   },
 };

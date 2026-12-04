@@ -9,7 +9,8 @@ public enum RedeemTicketStatus
 {
     Valid,
     AlreadyUsed,
-    Invalid
+    Invalid,
+    Cancelled
 }
 
 /// <summary>
@@ -34,13 +35,25 @@ public sealed record RedeemTicketResult
             Message = "Vé hợp lệ"
         };
 
-    public static RedeemTicketResult AlreadyUsed(string ticketCode, DateTime usedAt) =>
+    public static RedeemTicketResult AlreadyUsed(Guid ticketId, string ticketCode, string ticketTypeName, DateTime usedAt) =>
         new()
         {
             Status = RedeemTicketStatus.AlreadyUsed,
+            TicketId = ticketId,
             TicketCode = ticketCode,
+            TicketTypeName = ticketTypeName,
             UsedAt = usedAt,
             Message = $"Vé đã được sử dụng lúc {usedAt:HH:mm:ss dd/MM/yyyy}"
+        };
+
+    public static RedeemTicketResult Cancelled(Guid ticketId, string ticketCode, string ticketTypeName) =>
+        new()
+        {
+            Status = RedeemTicketStatus.Cancelled,
+            TicketId = ticketId,
+            TicketCode = ticketCode,
+            TicketTypeName = ticketTypeName,
+            Message = "Vé đã bị hủy"
         };
 
     public static RedeemTicketResult Invalid(string message) =>
@@ -153,6 +166,15 @@ public interface ITicketingModuleApi
     /// </summary>
     Task<RedeemTicketResult> RedeemTicketAsync(
         string qrPayload,
+        Guid eventId,
+        string staffId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Soát vé nguyên tử bằng mã vé ngắn (TK-...) theo sự kiện đã chọn.
+    /// </summary>
+    Task<RedeemTicketResult> RedeemTicketByCodeAsync(
+        string ticketCode,
         Guid eventId,
         string staffId,
         CancellationToken cancellationToken = default);

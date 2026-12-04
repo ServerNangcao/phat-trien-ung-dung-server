@@ -17,6 +17,7 @@ import { OrganizerAnalyticsPage } from "../features/organizer/OrganizerAnalytics
 import { OrganizerBuilderPage } from "../features/organizer/OrganizerBuilderPage";
 import { OrganizerInventoryPage } from "../features/organizer/OrganizerInventoryPage";
 import { OrganizerOrdersPage } from "../features/organizer/OrganizerOrdersPage";
+import { OrganizerStaffPage } from "../features/organizer/OrganizerStaffPage";
 import { AdminModerationPage } from "../features/admin/AdminModerationPage";
 import { AdminRefundsPage } from "../features/admin/AdminRefundsPage";
 import { AdminUsersPage } from "../features/admin/AdminUsersPage";
@@ -105,6 +106,14 @@ function App() {
               }
             />
             <Route
+              path="/organizer/staff"
+              element={
+                <RequireRole role="organizer" user={session.user}>
+                  <OrganizerStaffPage />
+                </RequireRole>
+              }
+            />
+            <Route
               path="/admin/moderation"
               element={
                 <RequireRole role="admin" user={session.user}>
@@ -143,7 +152,7 @@ function App() {
           <Route
             path="/staff/check-in"
             element={
-              <RequireRole role="staff" user={session.user}>
+              <RequireRole role={["staff", "organizer", "admin"]} user={session.user}>
                 <StaffCheckInPage user={session.user!} logout={session.logout} />
               </RequireRole>
             }

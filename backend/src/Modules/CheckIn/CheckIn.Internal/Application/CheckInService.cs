@@ -56,17 +56,27 @@ internal sealed class CheckInService : ICheckInModuleApi
             throw new ArgumentException("StaffId phải là một Guid hợp lệ và khác rỗng.", nameof(staffId));
         }
 
-        // 1. Gọi sang Ticketing module để xác thực chữ ký số HMAC và đổi trạng thái nguyên tử
-        var redeem = await _ticketingApi.RedeemTicketAsync(
-            request.QrPayload,
-            request.EventId,
-            staffId,
-            cancellationToken);
+        // 1. Gọi sang Ticketing module để xác thực mã QR (v1.) hoặc mã vé ngắn (TK-...)
+        var payload = request.QrPayload?.Trim() ?? string.Empty;
+        var redeem = payload.StartsWith("v1.", StringComparison.Ordinal)
+            ? await _ticketingApi.RedeemTicketAsync(
+                payload,
+                request.EventId,
+                staffId,
+                cancellationToken)
+            : request.EventId != Guid.Empty
+                ? await _ticketingApi.RedeemTicketByCodeAsync(
+                    payload,
+                    request.EventId,
+                    staffId,
+                    cancellationToken)
+                : RedeemTicketResult.Invalid("Không xác định được sự kiện cần soát vé.");
 
         var resultStatus = redeem.Status switch
         {
             RedeemTicketStatus.Valid => CheckInResult.Valid,
             RedeemTicketStatus.AlreadyUsed => CheckInResult.AlreadyUsed,
+            RedeemTicketStatus.Cancelled => CheckInResult.Cancelled,
             _ => CheckInResult.Invalid
         };
 
@@ -89,7 +99,8 @@ internal sealed class CheckInService : ICheckInModuleApi
             redeem.TicketId,
             redeem.TicketTypeName,
             log.ScannedAt,
-            redeem.Message ?? (resultStatus == CheckInResult.Valid ? "Vé hợp lệ" : "Vé không hợp lệ"));
+            redeem.Message ?? (resultStatus == CheckInResult.Valid ? "Vé hợp lệ" : "Vé không hợp lệ"),
+            redeem.UsedAt);
     }
 
     /// <summary>

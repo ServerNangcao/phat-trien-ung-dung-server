@@ -531,6 +531,9 @@ public class EventsLifecycleTests : IDisposable
         public Task<RedeemTicketResult> RedeemTicketAsync(string qrPayload, Guid eventId, string staffId, CancellationToken cancellationToken = default) =>
             throw new NotImplementedException();
 
+        public Task<RedeemTicketResult> RedeemTicketByCodeAsync(string ticketCode, Guid eventId, string staffId, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+
         public Task<IReadOnlyList<TicketDto>> GetTicketsByOrderIdsAsync(IEnumerable<Guid> orderIds, CancellationToken cancellationToken = default) =>
             throw new NotImplementedException();
 

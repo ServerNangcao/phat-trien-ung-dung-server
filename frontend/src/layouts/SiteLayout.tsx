@@ -13,6 +13,7 @@ export function SiteLayout({ user, logout }: SiteLayoutProps) {
   const [mobileMenu, setMobileMenu] = useState(false);
   const isOrganizer = user?.role === "organizer";
   const isAdmin = user?.role === "admin";
+  const canCheckIn = user?.role === "staff" || isOrganizer || isAdmin;
 
   return (
     <>
@@ -34,6 +35,11 @@ export function SiteLayout({ user, logout }: SiteLayoutProps) {
             <a href="/#categories" className="hover:text-coral">
               Danh mục
             </a>
+            {canCheckIn && (
+              <Link to="/staff/check-in" className="hover:text-coral">
+                Soát vé
+              </Link>
+            )}
             {isOrganizer && (
               <Link to="/organizer/analytics" className="hover:text-coral">
                 Ban tổ chức
@@ -99,6 +105,11 @@ export function SiteLayout({ user, logout }: SiteLayoutProps) {
             {user && (
               <Link to="/profile" onClick={() => setMobileMenu(false)}>
                 Hồ sơ
+              </Link>
+            )}
+            {canCheckIn && (
+              <Link to="/staff/check-in" onClick={() => setMobileMenu(false)}>
+                Soát vé
               </Link>
             )}
             {isOrganizer && (

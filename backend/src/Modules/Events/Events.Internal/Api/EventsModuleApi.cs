@@ -22,41 +22,11 @@ internal sealed class EventsModuleApi(
             return new Dictionary<Guid, EventBriefDto>();
         }
 
-        var rows = await db.Events
-            .AsNoTracking()
-            .Include(e => e.Venue)
-            .Where(e => idList.Contains(e.Id))
-            .Select(e => new
-            {
-                e.Id,
-                e.Title,
-                e.CoverImageKey,
-                e.StartsAt,
-                e.OrganizerId,
-                e.Status,
-                VenueName = e.Venue != null ? e.Venue.Name : string.Empty,
-                VenueCity = e.Venue != null ? e.Venue.City : string.Empty,
-                VenueCapacity = e.Venue != null ? e.Venue.Capacity : (int?)null
-            })
-            .ToListAsync(cancellationToken);
+        var items = await QueryEventBriefsAsync(
+            db.Events.AsNoTracking().Where(e => idList.Contains(e.Id)),
+            cancellationToken);
 
-        var result = new Dictionary<Guid, EventBriefDto>(rows.Count);
-        foreach (var row in rows)
-        {
-            var coverImageUrl = await ResolveCoverImageUrlAsync(row.Id, row.CoverImageKey, cancellationToken);
-            result[row.Id] = new EventBriefDto(
-                row.Id,
-                row.Title,
-                coverImageUrl,
-                row.StartsAt,
-                row.VenueName,
-                row.VenueCity,
-                row.OrganizerId,
-                row.Status,
-                row.VenueCapacity);
-        }
-
-        return result;
+        return items.ToDictionary(e => e.Id);
     }
 
     public async Task<EventBriefDto?> GetEventByIdAsync(
@@ -71,42 +41,23 @@ internal sealed class EventsModuleApi(
         Guid organizerId,
         CancellationToken cancellationToken = default)
     {
-        var rows = await db.Events
-            .AsNoTracking()
-            .Include(e => e.Venue)
-            .Where(e => e.OrganizerId == organizerId)
-            .OrderByDescending(e => e.CreatedAt)
-            .Select(e => new
-            {
-                e.Id,
-                e.Title,
-                e.CoverImageKey,
-                e.StartsAt,
-                e.OrganizerId,
-                e.Status,
-                VenueName = e.Venue != null ? e.Venue.Name : string.Empty,
-                VenueCity = e.Venue != null ? e.Venue.City : string.Empty,
-                VenueCapacity = e.Venue != null ? e.Venue.Capacity : (int?)null
-            })
-            .ToListAsync(cancellationToken);
+        return await QueryEventBriefsAsync(
+            db.Events
+                .AsNoTracking()
+                .Where(e => e.OrganizerId == organizerId)
+                .OrderByDescending(e => e.CreatedAt),
+            cancellationToken);
+    }
 
-        var result = new List<EventBriefDto>(rows.Count);
-        foreach (var row in rows)
-        {
-            var coverImageUrl = await ResolveCoverImageUrlAsync(row.Id, row.CoverImageKey, cancellationToken);
-            result.Add(new EventBriefDto(
-                row.Id,
-                row.Title,
-                coverImageUrl,
-                row.StartsAt,
-                row.VenueName,
-                row.VenueCity,
-                row.OrganizerId,
-                row.Status,
-                row.VenueCapacity));
-        }
-
-        return result;
+    public async Task<IReadOnlyList<EventBriefDto>> GetOnSaleEventsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return await QueryEventBriefsAsync(
+            db.Events
+                .AsNoTracking()
+                .Where(e => e.Status == EventStatus.OnSale)
+                .OrderBy(e => e.StartsAt),
+            cancellationToken);
     }
 
     public async Task AssignStaffAsync(
@@ -146,6 +97,66 @@ internal sealed class EventsModuleApi(
             .Where(es => es.StaffUserId == staffUserId)
             .Select(es => es.EventId)
             .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<Guid>> GetAssignedStaffIdsAsync(
+        Guid eventId,
+        CancellationToken cancellationToken = default)
+    {
+        return await db.EventStaff
+            .AsNoTracking()
+            .Where(es => es.EventId == eventId)
+            .Select(es => es.StaffUserId)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task UnassignStaffAsync(
+        Guid eventId,
+        Guid staffUserId,
+        CancellationToken cancellationToken = default)
+    {
+        await db.EventStaff
+            .Where(es => es.EventId == eventId && es.StaffUserId == staffUserId)
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<EventBriefDto>> QueryEventBriefsAsync(
+        IQueryable<Event> query,
+        CancellationToken cancellationToken)
+    {
+        var rows = await query
+            .Include(e => e.Venue)
+            .Select(e => new
+            {
+                e.Id,
+                e.Title,
+                e.CoverImageKey,
+                e.StartsAt,
+                e.OrganizerId,
+                e.Status,
+                VenueName = e.Venue != null ? e.Venue.Name : string.Empty,
+                VenueCity = e.Venue != null ? e.Venue.City : string.Empty,
+                VenueCapacity = e.Venue != null ? e.Venue.Capacity : (int?)null
+            })
+            .ToListAsync(cancellationToken);
+
+        var result = new List<EventBriefDto>(rows.Count);
+        foreach (var row in rows)
+        {
+            var coverImageUrl = await ResolveCoverImageUrlAsync(row.Id, row.CoverImageKey, cancellationToken);
+            result.Add(new EventBriefDto(
+                row.Id,
+                row.Title,
+                coverImageUrl,
+                row.StartsAt,
+                row.VenueName,
+                row.VenueCity,
+                row.OrganizerId,
+                row.Status,
+                row.VenueCapacity));
+        }
+
+        return result;
     }
 
     private async Task<string?> ResolveCoverImageUrlAsync(
