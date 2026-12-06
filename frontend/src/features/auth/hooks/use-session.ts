@@ -58,6 +58,7 @@ export function useSession() {
           name: data.fullName,
           role: resolveRole(data.roles),
           email: data.email,
+          phoneNumber: data.phoneNumber,
           userId: data.id,
         };
         localStorage.setItem("ticketing.user", JSON.stringify(synced));

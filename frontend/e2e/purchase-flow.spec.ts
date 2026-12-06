@@ -1,24 +1,22 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
-test("customer discovers an event, reserves tickets, completes checkout and opens QR tickets", async ({ page }) => {
+test("customer discovers an event, logs in to reserve and pay without re-entering profile info, and opens QR tickets", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".demo-ribbon")).toHaveCount(0);
   await page.getByRole("link", { name: "Xem sự kiện Midnight Jazz" }).click();
   await expect(page.getByRole("heading", { name: /MIDNIGHT JAZZ/ }).first()).toBeVisible();
-  await page.getByRole("button", { name: /Giữ vé & tiếp tục/ }).click();
+  await expect(page.locator(".stock-status")).toHaveCount(0);
+  await expect(page.locator(".secure-note")).toHaveCount(0);
 
-  await expect(page.getByRole("heading", { name: /Hoàn tất đặt vé/ })).toBeVisible();
-  await page.getByLabel("Họ và tên").fill("Nguyễn Minh Anh");
-  await page.getByLabel("Email nhận vé").fill("minhanh@example.com");
-  await page.getByLabel("Số điện thoại").fill("0912345678");
-  await page.getByLabel(/Tôi đồng ý/).check();
-  await page.getByRole("button", { name: /Tiếp tục thanh toán/ }).click();
-
-  await expect(page.getByRole("heading", { name: /Một trải nghiệm hay/ })).toBeVisible();
-  await page.getByRole("link", { name: /Mở vé của tôi/ }).click();
+  await page.getByRole("button", { name: /Đăng nhập để mua vé/ }).click();
   await expect(page).toHaveURL(/\/login$/);
   await page.getByRole("button", { name: "Tiếp tục" }).click();
+  await expect(page).toHaveURL(/\/events\/midnight-jazz$/);
+
+  await page.getByRole("button", { name: /Tiếp tục thanh toán/ }).click();
+  await expect(page.getByRole("heading", { name: /Một trải nghiệm hay/ })).toBeVisible();
+  await page.getByRole("link", { name: /Mở vé của tôi/ }).click();
   await expect(page).toHaveURL(/\/my-tickets$/);
   await expect(page.getByRole("heading", { name: "Vé của bạn." })).toBeVisible();
   await expect(page.locator(".digital-ticket-qr svg")).toBeVisible();
@@ -101,14 +99,12 @@ test("customer can register and receives a customer account", async ({ page }) =
 async function buyMidnightJazzTicketAndOpenMyTickets(page: import("@playwright/test").Page) {
   await page.goto("/");
   await page.getByRole("link", { name: "Xem sự kiện Midnight Jazz" }).click();
-  await page.getByRole("button", { name: /Giữ vé & tiếp tục/ }).click();
-  await page.getByLabel("Họ và tên").fill("Khách CheckIn");
-  await page.getByLabel("Email nhận vé").fill("checkin-buyer@example.com");
-  await page.getByLabel("Số điện thoại").fill("0912345678");
-  await page.getByLabel(/Tôi đồng ý/).check();
+  await page.getByRole("button", { name: /Đăng nhập để mua vé/ }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByRole("button", { name: "Tiếp tục" }).click();
+  await expect(page).toHaveURL(/\/events\/midnight-jazz$/);
   await page.getByRole("button", { name: /Tiếp tục thanh toán/ }).click();
   await page.getByRole("link", { name: /Mở vé của tôi/ }).click();
-  await page.getByRole("button", { name: "Tiếp tục" }).click();
   await expect(page).toHaveURL(/\/my-tickets$/);
   await expect(page.locator(".digital-ticket-qr svg")).toBeVisible();
 }

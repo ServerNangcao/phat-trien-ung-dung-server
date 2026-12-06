@@ -116,6 +116,7 @@ export function ProfilePage() {
           const parsed = JSON.parse(savedUserStr);
           parsed.name = profile.fullName;
           if (profile.email) parsed.email = profile.email;
+          parsed.phoneNumber = profile.phone ?? null;
           localStorage.setItem("ticketing.user", JSON.stringify(parsed));
           window.dispatchEvent(new Event("ticketing:session-updated"));
         } catch {

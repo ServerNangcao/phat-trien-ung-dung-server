@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import {
@@ -8,12 +8,13 @@ import {
   ArrowUpRight,
   BadgeCheck,
   CalendarDays,
-  LockKeyhole,
   MapPin,
   Minus,
   Plus,
 } from "lucide-react";
+import { isDemoMode } from "../../../api/client";
 import { ticketingApi } from "../../../api/service";
+import type { UserSession } from "../../../api/types";
 import { PageLoading } from "../../../components/common/PageLoading";
 import { PageMissing } from "../../../components/common/PageMissing";
 import { TicketTierOption } from "../components/TicketTierOption";
@@ -51,8 +52,9 @@ function getReserveErrorMessage(err: unknown): string {
   return (err as Error)?.message || "Không thể giữ vé. Vui lòng thử lại.";
 }
 
-export function EventDetailPage() {
+export function EventDetailPage({ user }: { user: UserSession | null }) {
   const { id = "" } = useParams();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const eventQuery = useQuery({
     queryKey: ["event", id],
@@ -79,20 +81,38 @@ export function EventDetailPage() {
   const stockSummary = getEventStockSummary(rawEvent?.status, tiers);
 
   const reserveMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
+      if (!user) throw new Error("Vui lòng đăng nhập để tiếp tục mua vé.");
       const eventData = eventQuery.data;
       const targetTier = resolveSelectableTier(eventData?.tiers ?? [], selectedTier);
       if (!eventData || !targetTier) throw new Error("Sự kiện chưa có hạng vé để đặt.");
       if (targetTier.remaining <= 0) throw new Error("Hạng vé đã hết, không thể đặt.");
-      return ticketingApi.reserve(eventData.rawId || eventData.id, targetTier.id, quantity);
-    },
-    onSuccess: (reservation) => {
-      void queryClient.invalidateQueries({ queryKey: ["event", id] });
+
+      const reservation = await ticketingApi.reserve(eventData.rawId || eventData.id, targetTier.id, quantity);
       sessionStorage.setItem(
         "ticketing.reservation",
         JSON.stringify({ ...reservation, eventSlug: id }),
       );
-      navigate(`/checkout/${id}`);
+
+      const checkoutResult = await ticketingApi.checkout({
+        reservationId: reservation.id,
+        name: user.name,
+        email: user.email ?? "",
+        phone: user.phoneNumber ?? "",
+      });
+      sessionStorage.removeItem("ticketing.reservation");
+      return checkoutResult;
+    },
+    onSuccess: async (result) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["tickets"] }),
+        queryClient.invalidateQueries({ queryKey: ["event", id] }),
+      ]);
+      if (isDemoMode || (result.paymentUrl.startsWith("/") && !result.paymentUrl.startsWith("//"))) {
+        navigate(result.paymentUrl);
+      } else {
+        throw new Error("Đường dẫn thanh toán không hợp lệ.");
+      }
     },
     onError: () => {
       void queryClient.invalidateQueries({ queryKey: ["event", id] });
@@ -213,16 +233,6 @@ export function EventDetailPage() {
         <aside className="ticket-panel">
           <div className="ticket-panel-heading">
             <span>VÉ THAM DỰ</span>
-            <div className="stock-status">
-              <i
-                style={
-                  stockSummary.isErrorTone || rawEvent.ticketTypesLoadError
-                    ? { background: "#c85042" }
-                    : undefined
-                }
-              />{" "}
-              {rawEvent.ticketTypesLoadError ? "Lỗi tải vé" : stockSummary.label}
-            </div>
           </div>
 
           {isUnavailable ? (
@@ -332,25 +342,29 @@ export function EventDetailPage() {
                 type="button"
                 className="btn-primary w-full justify-center"
                 disabled={reserveMutation.isPending || isSelectedTierSoldOut || stockSummary.allSoldOut}
-                onClick={() => reserveMutation.mutate()}
+                onClick={() => {
+                  if (!user) {
+                    navigate("/login", { state: { from: location } });
+                    return;
+                  }
+                  reserveMutation.mutate();
+                }}
               >
                 {stockSummary.allSoldOut
                   ? "Đã hết vé"
                   : isSelectedTierSoldOut
                     ? "Hạng vé đã hết"
-                    : reserveMutation.isPending
-                      ? "Đang giữ vé..."
-                      : "Giữ vé & tiếp tục"}{" "}
+                    : !user
+                      ? "Đăng nhập để mua vé"
+                      : reserveMutation.isPending
+                        ? "Đang tạo đơn..."
+                        : "Tiếp tục thanh toán"}{" "}
                 {!stockSummary.allSoldOut && !isSelectedTierSoldOut && <ArrowRight size={17} />}
               </button>
 
               {reserveMutation.isError && (
                 <p className="form-error">{getReserveErrorMessage(reserveMutation.error)}</p>
               )}
-
-              <p className="secure-note">
-                <LockKeyhole size={13} /> Giữ vé miễn phí trong 10 phút
-              </p>
             </>
           )}
         </aside>

@@ -66,6 +66,8 @@ export interface OrderPaymentDetail {
   orderCode: string;
   eventId: string;
   eventTitle: string;
+  customerName?: string;
+  customerEmail?: string;
   reservationId: string;
   totalAmount: number;
   currency: string;
@@ -119,6 +121,7 @@ export interface UserSession {
   name: string;
   role: "customer" | "staff" | "organizer" | "admin";
   email?: string;
+  phoneNumber?: string | null;
   userId?: string;
 }
 

@@ -360,6 +360,42 @@ public class SecurityRemediationTests : IDisposable
     }
 
     [Fact]
+    public async Task GetOrderDetailAsync_IncludesCustomerNameAndCustomerEmail()
+    {
+        var customerId = Guid.NewGuid();
+        var eventId = Guid.NewGuid();
+        var tier = TicketType.Create(eventId, "VIP", 250_000m, 10, 4);
+        _ticketingDb.TicketTypes.Add(tier);
+        await _ticketingDb.SaveChangesAsync();
+
+        var ticketing = new TicketingService(_ticketingDb, new QrSigner(_qrKey), NullLogger<TicketingService>.Instance);
+        var eventsApi = new EventsModuleApi(_eventsDb);
+        var reservation = await ticketing.ReserveAsync(customerId, eventId, tier.Id, 1, Guid.NewGuid().ToString("N"));
+        var ownerContext = new DefaultHttpContext { User = MakePrincipal(customerId, "Customer") };
+
+        await OrdersModule.CreateOrderAsync(
+            ownerContext,
+            new CheckoutOrderRequest(reservation.Id, "Nguyễn Minh Anh", "minhanh@example.com"),
+            _ordersDb,
+            ticketing,
+            CancellationToken.None);
+
+        var order = await _ordersDb.Orders.SingleAsync(o => o.ReservationId == reservation.Id);
+        var detailResult = await OrdersModule.GetOrderDetailAsync(
+            order.Id,
+            ownerContext,
+            _ordersDb,
+            ticketing,
+            eventsApi,
+            CancellationToken.None);
+
+        var valueResult = Assert.IsAssignableFrom<IValueHttpResult>(detailResult);
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(valueResult.Value);
+        Assert.Equal("Nguyễn Minh Anh", json.GetProperty("customerName").GetString());
+        Assert.Equal("minhanh@example.com", json.GetProperty("customerEmail").GetString());
+    }
+
+    [Fact]
     public void PasswordResetOtpService_UsesHmacWhenSecretConfigured()
     {
         var runtimeSecret = $"{Guid.NewGuid():N}{Guid.NewGuid():N}";

@@ -104,6 +104,7 @@ export function MockPaymentPage() {
 
   const order = orderQuery.data;
   const isBusy = confirmMutation.isPending || cancelMutation.isPending;
+  const recipientDisplay = [order.customerName, order.customerEmail].filter(Boolean).join(" · ");
   const countdownText =
     secondsLeft !== null
       ? `${String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:${String(secondsLeft % 60).padStart(2, "0")}`
@@ -118,8 +119,7 @@ export function MockPaymentPage() {
       <div className="mt-5 rounded-3xl border border-slate-200 bg-white p-7 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-5">
           <div>
-            <div className="eyebrow muted-eyebrow">THANH TOÁN MÔ PHỎNG NỘI BỘ</div>
-            <h1 className="mt-1 text-2xl font-extrabold text-[#182226]">
+            <h1 className="text-2xl font-extrabold text-[#182226]">
               Xác nhận đơn hàng <span className="font-mono text-[#F05B45]">{order.orderCode}</span>
             </h1>
           </div>
@@ -134,6 +134,12 @@ export function MockPaymentPage() {
         </div>
 
         <div className="mt-5 space-y-3 text-sm text-[#526066]">
+          {recipientDisplay && (
+            <div className="flex justify-between gap-4">
+              <span>Người nhận vé</span>
+              <b className="text-right text-[#182226]">{recipientDisplay}</b>
+            </div>
+          )}
           <div className="flex justify-between gap-4">
             <span>Sự kiện</span>
             <b className="text-right text-[#182226]">{order.eventTitle}</b>
@@ -146,6 +152,10 @@ export function MockPaymentPage() {
               <b className="text-[#182226]">{formatMoney(item.unitPrice * item.quantity)}</b>
             </div>
           ))}
+          <div className="flex justify-between gap-4">
+            <span>Phí dịch vụ</span>
+            <b className="text-[#182226]">Miễn phí</b>
+          </div>
           <div className="flex justify-between border-t border-slate-100 pt-3 text-base">
             <span className="font-bold text-[#182226]">Tổng thanh toán</span>
             <b className="text-lg font-extrabold text-[#F05B45]">{formatMoney(order.totalAmount)}</b>

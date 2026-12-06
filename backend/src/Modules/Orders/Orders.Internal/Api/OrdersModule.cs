@@ -708,6 +708,8 @@ public static class OrdersModule
             orderCode = FormatOrderCode(order.Id),
             eventId = order.EventId,
             eventTitle = !string.IsNullOrWhiteSpace(eventInfo?.Title) ? eventInfo.Title : "Sự kiện",
+            customerName = order.CustomerName,
+            customerEmail = order.CustomerEmail,
             reservationId = order.ReservationId,
             totalAmount = order.TotalAmount,
             currency = order.Currency,

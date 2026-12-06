@@ -1,20 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Clock3,
-  LockKeyhole,
-  ShieldCheck,
-  Ticket,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, Clock3, Ticket } from "lucide-react";
 import { isDemoMode } from "../../../api/client";
 import { ticketingApi } from "../../../api/service";
-import type { Reservation } from "../../../api/types";
-import { checkoutSchema, type CheckoutFormValues } from "../schemas/checkout-schema";
+import type { Reservation, UserSession } from "../../../api/types";
 
 const currency = new Intl.NumberFormat("vi-VN");
 const formatMoney = (price: number) => `${currency.format(price)}đ`;
@@ -25,7 +15,7 @@ const formatDate = (date: string) =>
     month: "short",
   }).format(new Date(`${date}T12:00:00`));
 
-export function CheckoutPage() {
+export function CheckoutPage({ user }: { user: UserSession | null }) {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -53,14 +43,6 @@ export function CheckoutPage() {
     enabled: isMatchingEvent,
   });
 
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<CheckoutFormValues>({
-    resolver: zodResolver(checkoutSchema),
-  });
-
   useEffect(() => {
     if (!reservation) return;
     const interval = window.setInterval(
@@ -71,13 +53,14 @@ export function CheckoutPage() {
   }, [reservation]);
 
   const checkoutMutation = useMutation({
-    mutationFn: async (form: CheckoutFormValues) => {
+    mutationFn: async () => {
       if (!reservation) throw new Error("Không tìm thấy vé đang giữ.");
+      if (!user) throw new Error("Vui lòng đăng nhập để tiếp tục thanh toán.");
       return ticketingApi.checkout({
         reservationId: reservation.id,
-        name: form.name,
-        email: form.email,
-        phone: form.phone,
+        name: user.name,
+        email: user.email ?? "",
+        phone: user.phoneNumber ?? "",
       });
     },
     onSuccess: async (result) => {
@@ -125,16 +108,16 @@ export function CheckoutPage() {
   const event = eventQuery.data;
   const tier = event?.tiers?.find((item) => item.id === reservation.tierId) ?? event?.tiers?.[0];
   const time = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  const recipientDisplay = [user?.name, user?.email, user?.phoneNumber].filter(Boolean).join(" · ");
 
   return (
-    <div className="mx-auto max-w-[1040px] page-enter px-5 pb-20 pt-9 lg:px-8">
+    <div className="mx-auto max-w-[680px] page-enter px-5 pb-20 pt-9 lg:px-8">
       <Link to={`/events/${id}`} className="back-link">
         <ArrowLeft size={16} /> Quay lại chọn vé
       </Link>
 
       <div className="checkout-heading">
         <div>
-          <div className="eyebrow muted-eyebrow">CHỈ CÒN MỘT BƯỚC</div>
           <h1>
             Hoàn tất <em>đặt vé.</em>
           </h1>
@@ -147,128 +130,57 @@ export function CheckoutPage() {
         </div>
       </div>
 
-      <form
-        className="checkout-layout"
-        onSubmit={handleSubmit((data) => checkoutMutation.mutate(data))}
-      >
-        <section className="checkout-form-card">
-          <div className="step-label">
-            <i>01</i>
+      <aside className="order-summary">
+        <h2>Đơn hàng của bạn</h2>
+        {event && (
+          <div className="summary-event">
+            <img src={event.image} alt="" />
             <div>
-              <b>Thông tin người tham dự</b>
-              <span>Vé điện tử sẽ được gửi đến email này</span>
+              <b>{event.title}</b>
+              <span>
+                {formatDate(event.date)} · {event.time}
+              </span>
+              <span>{event.venue}</span>
             </div>
           </div>
+        )}
 
-          <div className="form-grid">
-            <label className="form-field full">
-              <span>Họ và tên</span>
-              <input
-                placeholder="Ví dụ: Nguyễn Minh Anh"
-                autoComplete="name"
-                {...register("name")}
-              />
-              {errors.name && <small className="form-error">{errors.name.message}</small>}
-            </label>
-
-            <label className="form-field">
-              <span>Email nhận vé</span>
-              <input
-                placeholder="ban@email.com"
-                type="email"
-                autoComplete="email"
-                {...register("email")}
-              />
-              {errors.email && <small className="form-error">{errors.email.message}</small>}
-            </label>
-
-            <label className="form-field">
-              <span>Số điện thoại</span>
-              <input
-                placeholder="09xx xxx xxx"
-                type="tel"
-                autoComplete="tel"
-                {...register("phone")}
-              />
-              {errors.phone && <small className="form-error">{errors.phone.message}</small>}
-            </label>
-          </div>
-
-          <div className="step-label payment-label">
-            <i>02</i>
-            <div>
-              <b>Phương thức thanh toán</b>
-              <span>Bảo mật theo tiêu chuẩn thanh toán</span>
-            </div>
-          </div>
-
-          <div className="payment-choice">
-            <span className="payment-radio" />
-            <span className="vnpay-mark">VNPAY</span>
-            <span>
-              <b>Ví điện tử / Thẻ ngân hàng</b>
-              <small>ATM nội địa, Visa, Mastercard, QR Pay</small>
-            </span>
-            <ShieldCheck size={17} className="payment-shield" />
-          </div>
-
-          <label className="terms-field">
-            <input type="checkbox" {...register("accepted")} />
-            <span>
-              Tôi đồng ý với <a href="#terms">Điều khoản & Chính sách</a> của Ticketing.
-            </span>
-          </label>
-          {errors.accepted && <small className="form-error">{errors.accepted.message}</small>}
-
-          {checkoutMutation.isError && (
-            <div className="alert-error">{(checkoutMutation.error as Error).message}</div>
-          )}
-        </section>
-
-        <aside className="order-summary">
-          <h2>Đơn hàng của bạn</h2>
-          {event && (
-            <div className="summary-event">
-              <img src={event.image} alt="" />
-              <div>
-                <b>{event.title}</b>
-                <span>
-                  {formatDate(event.date)} · {event.time}
-                </span>
-                <span>{event.venue}</span>
-              </div>
-            </div>
-          )}
-
+        {recipientDisplay && (
           <div className="summary-line">
-            <span>
-              {tier?.name ?? "Vé"} × {reservation.quantity}
-            </span>
-            <b>{formatMoney((tier?.price ?? 0) * reservation.quantity)}</b>
+            <span>Người nhận vé</span>
+            <b>{recipientDisplay}</b>
           </div>
-          <div className="summary-line subtle">
-            <span>Phí dịch vụ</span>
-            <b>Miễn phí</b>
-          </div>
-          <div className="summary-total">
-            <span>Tổng thanh toán</span>
-            <b>{formatMoney((tier?.price ?? 0) * reservation.quantity)}</b>
-          </div>
+        )}
 
-          <button
-            type="submit"
-            className="btn-primary w-full justify-center"
-            disabled={checkoutMutation.isPending}
-          >
-            {checkoutMutation.isPending ? "Đang tạo đơn..." : "Tiếp tục thanh toán"}{" "}
-            <ArrowRight size={17} />
-          </button>
-          <p className="secure-note">
-            <LockKeyhole size={13} /> Thông tin thanh toán được mã hóa
-          </p>
-        </aside>
-      </form>
+        <div className="summary-line">
+          <span>
+            {tier?.name ?? "Vé"} × {reservation.quantity}
+          </span>
+          <b>{formatMoney((tier?.price ?? 0) * reservation.quantity)}</b>
+        </div>
+        <div className="summary-line subtle">
+          <span>Phí dịch vụ</span>
+          <b>Miễn phí</b>
+        </div>
+        <div className="summary-total">
+          <span>Tổng thanh toán</span>
+          <b>{formatMoney((tier?.price ?? 0) * reservation.quantity)}</b>
+        </div>
+
+        {checkoutMutation.isError && (
+          <div className="alert-error mb-4">{(checkoutMutation.error as Error).message}</div>
+        )}
+
+        <button
+          type="button"
+          className="btn-primary w-full justify-center"
+          disabled={checkoutMutation.isPending}
+          onClick={() => checkoutMutation.mutate()}
+        >
+          {checkoutMutation.isPending ? "Đang tạo đơn..." : "Tiếp tục thanh toán"}{" "}
+          <ArrowRight size={17} />
+        </button>
+      </aside>
     </div>
   );
 }
-
