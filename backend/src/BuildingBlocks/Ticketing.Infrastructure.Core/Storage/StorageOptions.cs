@@ -49,6 +49,27 @@ public sealed class StorageOptions
     public string Region { get; set; } = "us-east-1";
 
     /// <summary>
+    /// URL công khai (CDN / Custom Domain của Cloudflare R2, ví dụ: https://cdn.sukienbanve.id.vn).
+    /// Nếu có giá trị, ảnh công khai sẽ ghép trực tiếp thay vì sinh presigned GET URL.
+    /// </summary>
+    public string? PublicUrl { get; set; }
+
+    /// <summary>
+    /// Tạo URL công khai từ PublicUrl và objectKey; trả về null nếu chưa cấu hình PublicUrl.
+    /// </summary>
+    public string? BuildPublicUrl(string objectKey)
+    {
+        if (string.IsNullOrWhiteSpace(PublicUrl) || string.IsNullOrWhiteSpace(objectKey))
+            return null;
+
+        var baseUrl = PublicUrl.Trim().TrimEnd('/');
+        var key = objectKey.Trim().TrimStart('/');
+        return string.IsNullOrEmpty(baseUrl) || string.IsNullOrEmpty(key)
+            ? null
+            : $"{baseUrl}/{key}";
+    }
+
+    /// <summary>
     /// Tự động phân giải ServiceURL tương ứng với cấu hình R2 hoặc MinIO.
     /// </summary>
     public string ResolvedServiceUrl

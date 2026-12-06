@@ -92,10 +92,11 @@ services:
       Jwt__Secret: ${Jwt__Secret:-SuperSecretKeyAtLeast32Characters!!}
       Jwt__Issuer: ${Jwt__Issuer:-ticketing-api}
       Jwt__Audience: ${Jwt__Audience:-ticketing-client}
-      S3__ServiceUrl: http://ticketing-minio:9000
+      S3__ServiceUrl: ${S3__ServiceUrl:-http://ticketing-minio:9000}
       S3__AccessKey: ${S3__AccessKey:-minioadmin}
       S3__SecretKey: ${S3__SecretKey:-minioadmin}
       S3__BucketName: ${S3__BucketName:-ticketing}
+      S3__PublicUrl: ${S3__PublicUrl:-}
       S3__ForcePathStyle: "true"
       Smtp__Enabled: ${SMTP_ENABLED:-false}
       Smtp__Host: ${SMTP_HOST:-}

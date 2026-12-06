@@ -1,6 +1,8 @@
 using Events.Internal.Domain;
 using Events.Internal.Infrastructure;
+using Events.Internal.Infrastructure.Storage;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Ticketing.SharedKernel;
 
 namespace Events.Internal.Features.Events.ListEvents;
@@ -30,7 +32,8 @@ internal sealed record EventSummaryResponse(
     decimal? MinPrice,
     decimal? MaxPrice,
     string CategoryName,
-    string VenueCity);
+    string VenueCity,
+    string? CoverImageUrl = null);
 
 internal sealed record PagedResult<T>(
     IReadOnlyList<T> Items,
@@ -43,7 +46,10 @@ internal sealed record PagedResult<T>(
     public bool HasPreviousPage => Page > 1;
 }
 
-internal sealed class ListEventsHandler(EventsDbContext db)
+internal sealed class ListEventsHandler(
+    EventsDbContext db,
+    IR2StorageService? storageService = null,
+    ILogger<ListEventsHandler>? logger = null)
 {
     private const int MaxPageSize = 100;
 
@@ -99,10 +105,11 @@ internal sealed class ListEventsHandler(EventsDbContext db)
 
         var totalCount = await q.CountAsync(cancellationToken);
 
-        var items = await q
+        var rows = await q
             .Skip((query.Page - 1) * query.PageSize)
             .Take(query.PageSize)
-            .Select(e => new EventSummaryResponse(
+            .Select(e => new
+            {
                 e.Id,
                 e.Title,
                 e.Slug,
@@ -112,9 +119,35 @@ internal sealed class ListEventsHandler(EventsDbContext db)
                 e.Status,
                 e.MinPrice,
                 e.MaxPrice,
-                e.Category.Name,
-                e.Venue.City))
+                CategoryName = e.Category.Name,
+                VenueCity = e.Venue.City
+            })
             .ToListAsync(cancellationToken);
+
+        var items = new List<EventSummaryResponse>(rows.Count);
+        foreach (var row in rows)
+        {
+            var coverImageUrl = await CoverImageUrlResolver.ResolveAsync(
+                row.CoverImageKey,
+                storageService,
+                logger,
+                row.Id,
+                cancellationToken);
+
+            items.Add(new EventSummaryResponse(
+                row.Id,
+                row.Title,
+                row.Slug,
+                row.CoverImageKey,
+                row.StartsAt,
+                row.EndsAt,
+                row.Status,
+                row.MinPrice,
+                row.MaxPrice,
+                row.CategoryName,
+                row.VenueCity,
+                coverImageUrl));
+        }
 
         return Result.Success(new PagedResult<EventSummaryResponse>(
             items,

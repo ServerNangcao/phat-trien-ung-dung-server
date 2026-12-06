@@ -71,6 +71,17 @@ internal sealed class R2StorageService : IR2StorageService
         return await Task.FromResult(_s3Client.GetPreSignedURL(request));
     }
 
+    public string? GetPublicUrl(string objectKey)
+    {
+        if (_fileStorage is not null)
+            return _fileStorage.GetPublicUrl(objectKey);
+
+        if (string.IsNullOrWhiteSpace(_options?.PublicUrl) || string.IsNullOrWhiteSpace(objectKey))
+            return null;
+
+        return $"{_options.PublicUrl.Trim().TrimEnd('/')}/{objectKey.Trim().TrimStart('/')}";
+    }
+
     public async Task<StoredObjectMetadata?> GetObjectMetadataAsync(
         string objectKey,
         CancellationToken cancellationToken = default)
@@ -131,6 +142,7 @@ internal sealed class R2Options
     public string AccessKey { get; set; } = string.Empty;
     public string SecretKey { get; set; } = string.Empty;
     public string BucketName { get; set; } = string.Empty;
+    public string? PublicUrl { get; set; }
 
     /// <summary>
     /// URL endpoint R2 theo format: https://{AccountId}.r2.cloudflarestorage.com

@@ -72,6 +72,7 @@ export function OrganizerBuilderPage() {
   ]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const createdDraftEventId = useRef<string | null>(null);
+  const uploadedPosterForEventId = useRef<string | null>(null);
   const createdTierIds = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -150,6 +151,7 @@ export function OrganizerBuilderPage() {
     }
 
     setErrorMessage(null);
+    uploadedPosterForEventId.current = null;
     setPosterFile(file);
     setPosterName(file.name);
     const reader = new FileReader();
@@ -208,17 +210,24 @@ export function OrganizerBuilderPage() {
         });
 
         createdDraftEventId.current = newEventId;
-
-        if (posterFile && ["image/jpeg", "image/png", "image/webp"].includes(posterFile.type)) {
-          try {
-            await ticketingApi.organizer.uploadCoverImage(newEventId, posterFile);
-          } catch (uploadErr) {
-            console.warn("[OrganizerBuilder] Bỏ qua lỗi tải ảnh bìa (R2 chưa cấu hình hoặc CORS):", uploadErr);
-          }
-        }
       }
 
       const eventId = createdDraftEventId.current;
+
+      if (
+        posterFile &&
+        uploadedPosterForEventId.current !== eventId &&
+        ["image/jpeg", "image/png", "image/webp"].includes(posterFile.type)
+      ) {
+        try {
+          await ticketingApi.organizer.uploadCoverImage(eventId, posterFile);
+          uploadedPosterForEventId.current = eventId;
+        } catch {
+          throw new Error(
+            "Không thể tải ảnh bìa lên Cloudflare R2. Vui lòng thử lại hoặc xóa ảnh đã chọn để tiếp tục.",
+          );
+        }
+      }
 
       for (const tier of ticketTiers) {
         if (createdTierIds.current.has(tier.id)) continue;
@@ -236,6 +245,7 @@ export function OrganizerBuilderPage() {
     },
     onSuccess: async (eventId) => {
       createdDraftEventId.current = null;
+      uploadedPosterForEventId.current = null;
       createdTierIds.current.clear();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["organizer", "events"] }),
@@ -521,7 +531,7 @@ export function OrganizerBuilderPage() {
               </span>
               <div>
                 <p className="text-sm font-bold text-[#182226]">Chọn ảnh Poster / Key Visual (16:9 hoặc 4:5)</p>
-                <p className="mt-1 text-xs text-[#526066]">Hỗ trợ PNG, JPG, WebP tối đa 10MB (không bắt buộc)</p>
+                <p className="mt-1 text-xs text-[#526066]">Hỗ trợ PNG, JPG, WebP tối đa 5MB (không bắt buộc)</p>
               </div>
               <input
                 id="ev-poster"
@@ -534,9 +544,24 @@ export function OrganizerBuilderPage() {
 
             {posterName && (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className="text-[#182226]">{posterName}</span>
-                  <span className="text-emerald-700">Sẵn sàng tải lên</span>
+                <div className="flex items-center justify-between gap-3 text-xs font-semibold">
+                  <span className="text-[#182226] truncate">{posterName}</span>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="text-emerald-700">Sẵn sàng tải lên</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPosterFile(null);
+                        setPosterName("");
+                        setPosterPreview("");
+                        uploadedPosterForEventId.current = null;
+                        setErrorMessage(null);
+                      }}
+                      className="text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Xóa ảnh đã chọn
+                    </button>
+                  </div>
                 </div>
                 {posterPreview && (
                   <img

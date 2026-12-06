@@ -143,7 +143,12 @@ internal sealed class EventsModuleApi(
         var result = new List<EventBriefDto>(rows.Count);
         foreach (var row in rows)
         {
-            var coverImageUrl = await ResolveCoverImageUrlAsync(row.Id, row.CoverImageKey, cancellationToken);
+            var coverImageUrl = await CoverImageUrlResolver.ResolveAsync(
+                row.CoverImageKey,
+                storageService,
+                logger,
+                row.Id,
+                cancellationToken);
             result.Add(new EventBriefDto(
                 row.Id,
                 row.Title,
@@ -157,43 +162,5 @@ internal sealed class EventsModuleApi(
         }
 
         return result;
-    }
-
-    private async Task<string?> ResolveCoverImageUrlAsync(
-        Guid eventId,
-        string? coverImageKey,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(coverImageKey))
-        {
-            return null;
-        }
-
-        if (coverImageKey.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-            coverImageKey.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            return coverImageKey;
-        }
-
-        if (storageService is null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await storageService.GeneratePresignedGetUrlAsync(
-                coverImageKey,
-                expiresInMinutes: 60,
-                cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            logger?.LogWarning(
-                ex,
-                "Không thể tạo presigned URL cho ảnh bìa sự kiện {EventId}",
-                eventId);
-            return null;
-        }
     }
 }

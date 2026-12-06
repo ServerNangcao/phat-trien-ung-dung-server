@@ -86,6 +86,15 @@ async function fetchEventTicketTiers(eventId: string): Promise<ManagedTicketTier
   }
 }
 
+function resolveSafeImageUrl(value?: string | null): string | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith("/")) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function normalizeEvent(raw: any, options?: { useFallbackTiers?: boolean }): EventItem {
   if (!raw) return raw;
@@ -143,7 +152,11 @@ function normalizeEvent(raw: any, options?: { useFallbackTiers?: boolean }): Eve
     venue: raw.venue?.name || raw.venueName || raw.venueCity || raw.venue || "Địa điểm cập nhật",
     date,
     time,
-    image: raw.coverImageUrl || raw.coverImageKey || raw.image || fallbackImage,
+    image:
+      resolveSafeImageUrl(raw.coverImageUrl) ||
+      resolveSafeImageUrl(raw.coverImageKey) ||
+      resolveSafeImageUrl(raw.image) ||
+      fallbackImage,
     accent: raw.accent || "#173e42",
     description: raw.description || "Thông tin chi tiết về sự kiện sẽ được ban tổ chức cập nhật sớm nhất.",
     organizer: raw.organizer || "Ban Tổ Chức",

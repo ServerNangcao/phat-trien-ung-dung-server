@@ -55,6 +55,8 @@ public sealed class S3CompatibleFileStorage : IFileStorage
         return Task.FromResult(url);
     }
 
+    public string? GetPublicUrl(string objectKey) => _options.BuildPublicUrl(objectKey);
+
     public async Task<StoredObjectMetadata?> GetObjectMetadataAsync(
         string objectKey,
         CancellationToken cancellationToken = default)

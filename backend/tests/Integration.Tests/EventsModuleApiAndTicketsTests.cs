@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using Events.Internal.Api;
 using Events.Internal.Domain;
+using Events.Internal.Features.Events.GetEvent;
+using Events.Internal.Features.Events.ListEvents;
 using Events.Internal.Infrastructure;
 using Events.Internal.Infrastructure.Storage;
 using Microsoft.AspNetCore.Http;
@@ -336,13 +338,124 @@ public sealed class EventsModuleApiAndTicketsTests : IDisposable
         Assert.Equal(0, await _ticketingDb.TicketTypes.CountAsync(t => t.EventId == cancelledEvent.Id || t.EventId == rejectedEvent.Id));
     }
 
-    private sealed class FakeR2StorageService(string presignedUrl) : IR2StorageService
+    [Fact]
+    public async Task ListEventsHandler_ResolvesCoverImageUrl_FromPublicUrl_PresignedFallback_AndDirectUrl()
+    {
+        var venue = Venue.Create("Nhà hát Lớn", "1 Tràng Tiền", "Hà Nội", capacity: 600);
+        _eventsDb.Venues.Add(venue);
+        await _eventsDb.SaveChangesAsync();
+
+        var uploadedEvent = Event.Create(
+            Guid.NewGuid(),
+            CategoryMusicId,
+            venue.Id,
+            title: "Uploaded Cover Event",
+            slug: "uploaded-cover-event",
+            description: "Có ảnh upload qua R2",
+            startsAt: DateTime.UtcNow.AddDays(5),
+            endsAt: DateTime.UtcNow.AddDays(5).AddHours(3));
+        uploadedEvent.SetCoverImage($"events/{uploadedEvent.Id}/cover.jpg");
+        uploadedEvent.Approve();
+
+        var seededEvent = Event.Create(
+            Guid.NewGuid(),
+            CategoryMusicId,
+            venue.Id,
+            title: "Seeded Cover Event",
+            slug: "seeded-cover-event",
+            description: "Có URL ảnh trực tiếp",
+            startsAt: DateTime.UtcNow.AddDays(6),
+            endsAt: DateTime.UtcNow.AddDays(6).AddHours(3));
+        seededEvent.SetCoverImage("https://cdn.sukienbanve.id.vn/midnight-jazz.jpg");
+        seededEvent.Approve();
+
+        _eventsDb.Events.AddRange(uploadedEvent, seededEvent);
+        await _eventsDb.SaveChangesAsync();
+        _eventsDb.ChangeTracker.Clear();
+
+        var publicUrlHandler = new ListEventsHandler(
+            _eventsDb,
+            new FakeR2StorageService("https://r2.example.test/signed", "https://cdn.sukienbanve.id.vn"));
+        var publicRes = await publicUrlHandler.HandleAsync(new ListEventsQuery(PageSize: 20));
+        Assert.True(publicRes.IsSuccess);
+
+        var uploadedItem = Assert.Single(publicRes.Value.Items, x => x.Id == uploadedEvent.Id);
+        Assert.Equal($"https://cdn.sukienbanve.id.vn/events/{uploadedEvent.Id}/cover.jpg", uploadedItem.CoverImageUrl);
+
+        var seededItem = Assert.Single(publicRes.Value.Items, x => x.Id == seededEvent.Id);
+        Assert.Equal("https://cdn.sukienbanve.id.vn/midnight-jazz.jpg", seededItem.CoverImageUrl);
+
+        var presignedOnlyHandler = new ListEventsHandler(
+            _eventsDb,
+            new FakeR2StorageService("https://r2.example.test/signed-fallback"));
+        var presignedRes = await presignedOnlyHandler.HandleAsync(new ListEventsQuery(PageSize: 20));
+        Assert.True(presignedRes.IsSuccess);
+
+        var presignedItem = Assert.Single(presignedRes.Value.Items, x => x.Id == uploadedEvent.Id);
+        Assert.Equal("https://r2.example.test/signed-fallback", presignedItem.CoverImageUrl);
+    }
+
+    [Fact]
+    public async Task GetEventHandler_ResolvesCoverImageUrl_ForByIdAndBySlug()
+    {
+        var venue = Venue.Create("Thiso Mall", "10 Mai Chí Thọ", "TP. Hồ Chí Minh", capacity: 500);
+        _eventsDb.Venues.Add(venue);
+        await _eventsDb.SaveChangesAsync();
+
+        var ev = Event.Create(
+            Guid.NewGuid(),
+            CategoryMusicId,
+            venue.Id,
+            title: "Detail Cover Event",
+            slug: "detail-cover-event",
+            description: "Kiểm tra chi tiết ảnh bìa",
+            startsAt: DateTime.UtcNow.AddDays(8),
+            endsAt: DateTime.UtcNow.AddDays(8).AddHours(2));
+        ev.SetCoverImage($"events/{ev.Id}/cover.webp");
+        ev.Approve();
+
+        _eventsDb.Events.Add(ev);
+        await _eventsDb.SaveChangesAsync();
+        _eventsDb.ChangeTracker.Clear();
+
+        var handler = new GetEventHandler(
+            _eventsDb,
+            cache: null,
+            storageService: new FakeR2StorageService("https://r2.example.test/signed", "https://cdn.sukienbanve.id.vn"));
+
+        var byId = await handler.HandleAsync(ev.Id);
+        var bySlug = await handler.HandleBySlugAsync("detail-cover-event");
+
+        Assert.True(byId.IsSuccess);
+        Assert.Equal($"https://cdn.sukienbanve.id.vn/events/{ev.Id}/cover.webp", byId.Value.CoverImageUrl);
+
+        Assert.True(bySlug.IsSuccess);
+        Assert.Equal($"https://cdn.sukienbanve.id.vn/events/{ev.Id}/cover.webp", bySlug.Value.CoverImageUrl);
+    }
+
+    [Fact]
+    public void StorageOptions_BuildPublicUrl_NormalizesSlashesAndHandlesEmpty()
+    {
+        var opts = new StorageOptions { PublicUrl = "https://cdn.sukienbanve.id.vn/" };
+        Assert.Equal("https://cdn.sukienbanve.id.vn/events/abc/cover.jpg", opts.BuildPublicUrl("/events/abc/cover.jpg"));
+        Assert.Null(opts.BuildPublicUrl("  "));
+
+        var emptyOpts = new StorageOptions { PublicUrl = null };
+        Assert.Null(emptyOpts.BuildPublicUrl("events/abc/cover.jpg"));
+    }
+
+    private sealed class FakeR2StorageService(string presignedUrl, string? publicUrl = null) : IR2StorageService
     {
         public Task<string> GeneratePresignedPutUrlAsync(string objectKey, string contentType, int expiresInMinutes = 15, CancellationToken cancellationToken = default) =>
             Task.FromResult(presignedUrl);
 
         public Task<string> GeneratePresignedGetUrlAsync(string objectKey, int expiresInMinutes = 60, CancellationToken cancellationToken = default) =>
             Task.FromResult(presignedUrl);
+
+        public string? GetPublicUrl(string objectKey) =>
+            string.IsNullOrWhiteSpace(publicUrl)
+                ? null
+                : $"{publicUrl.TrimEnd('/')}/{objectKey.TrimStart('/')}";
 
         public Task<StoredObjectMetadata?> GetObjectMetadataAsync(string objectKey, CancellationToken cancellationToken = default) =>
             Task.FromResult<StoredObjectMetadata?>(new StoredObjectMetadata(1024, "image/jpeg"));

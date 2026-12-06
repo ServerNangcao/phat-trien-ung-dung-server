@@ -1,7 +1,9 @@
 using Events.Internal.Domain;
 using Events.Internal.Infrastructure;
 using Events.Internal.Infrastructure.Caching;
+using Events.Internal.Infrastructure.Storage;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Ticketing.SharedKernel;
 
 namespace Events.Internal.Features.Events.GetEvent;
@@ -28,7 +30,11 @@ internal sealed record EventDetailResponse(
 internal sealed record CategoryDto(Guid Id, string Name, string Slug);
 internal sealed record VenueDto(Guid Id, string Name, string Address, string City, double? Latitude, double? Longitude, int? Capacity);
 
-internal sealed class GetEventHandler(EventsDbContext db, IEventsCacheService? cache = null)
+internal sealed class GetEventHandler(
+    EventsDbContext db,
+    IEventsCacheService? cache = null,
+    IR2StorageService? storageService = null,
+    ILogger<GetEventHandler>? logger = null)
 {
     public Task<Result<EventDetailResponse>> HandleAsync(
         Guid eventId,
@@ -60,7 +66,13 @@ internal sealed class GetEventHandler(EventsDbContext db, IEventsCacheService? c
         if (!IsPublicStatus(@event.Status) && !canViewPrivileged)
             return Result.NotFound<EventDetailResponse>("Sự kiện không tồn tại.");
 
-        var response = MapToResponse(@event, includeRejectReason: canViewPrivileged);
+        var coverImageUrl = await CoverImageUrlResolver.ResolveAsync(
+            @event.CoverImageKey,
+            storageService,
+            logger,
+            @event.Id,
+            cancellationToken);
+        var response = MapToResponse(@event, includeRejectReason: canViewPrivileged, coverImageUrl);
 
         if (cache is not null && IsPublicStatus(@event.Status))
         {
@@ -100,7 +112,13 @@ internal sealed class GetEventHandler(EventsDbContext db, IEventsCacheService? c
         if (!IsPublicStatus(@event.Status) && !canViewPrivileged)
             return Result.NotFound<EventDetailResponse>("Sự kiện không tồn tại.");
 
-        var response = MapToResponse(@event, includeRejectReason: canViewPrivileged);
+        var coverImageUrl = await CoverImageUrlResolver.ResolveAsync(
+            @event.CoverImageKey,
+            storageService,
+            logger,
+            @event.Id,
+            cancellationToken);
+        var response = MapToResponse(@event, includeRejectReason: canViewPrivileged, coverImageUrl);
 
         if (cache is not null && IsPublicStatus(@event.Status))
         {
@@ -114,12 +132,12 @@ internal sealed class GetEventHandler(EventsDbContext db, IEventsCacheService? c
         string.Equals(status, EventStatus.OnSale, StringComparison.Ordinal) ||
         string.Equals(status, EventStatus.Ended, StringComparison.Ordinal);
 
-    private static EventDetailResponse MapToResponse(Event @event, bool includeRejectReason) => new(
+    private static EventDetailResponse MapToResponse(Event @event, bool includeRejectReason, string? coverImageUrl) => new(
         @event.Id,
         @event.Title,
         @event.Slug,
         @event.Description,
-        CoverImageUrl: null, // URL được tạo theo yêu cầu (presigned), không lưu URL cố định
+        CoverImageUrl: coverImageUrl,
         @event.StartsAt,
         @event.EndsAt,
         @event.Status,

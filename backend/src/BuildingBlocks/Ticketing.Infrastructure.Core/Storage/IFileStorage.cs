@@ -29,6 +29,12 @@ public interface IFileStorage
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Trả về URL công khai (CDN/Custom Domain) nếu cấu hình PublicUrl,
+    /// ngược lại trả về null để caller fallback sang Presigned GET URL.
+    /// </summary>
+    string? GetPublicUrl(string objectKey) => null;
+
+    /// <summary>
     /// Lấy metadata (kích thước, Content-Type) của đối tượng để xác thực sau khi upload.
     /// Trả về null nếu đối tượng không tồn tại.
     /// </summary>

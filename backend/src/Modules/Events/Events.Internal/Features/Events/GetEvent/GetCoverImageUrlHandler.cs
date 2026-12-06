@@ -27,10 +27,15 @@ internal sealed class GetCoverImageUrlHandler(
         if (string.IsNullOrEmpty(@event.CoverImageKey))
             return Result.NotFound<string>("Sự kiện chưa có ảnh bìa.");
 
-        var url = await storageService.GeneratePresignedGetUrlAsync(
+        var url = await CoverImageUrlResolver.ResolveAsync(
             @event.CoverImageKey,
-            expiresInMinutes: 60,
+            storageService,
+            logger: null,
+            eventId: @event.Id,
             cancellationToken);
+
+        if (string.IsNullOrEmpty(url))
+            return Result.NotFound<string>("Không thể lấy đường dẫn ảnh bìa.");
 
         return Result.Success(url);
     }

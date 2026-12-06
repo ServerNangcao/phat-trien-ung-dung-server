@@ -65,6 +65,7 @@ public static class InfrastructureCoreExtensions
             opts.BucketName = storageOptions.BucketName;
             opts.ForcePathStyle = storageOptions.ForcePathStyle;
             opts.Region = storageOptions.Region;
+            opts.PublicUrl = storageOptions.PublicUrl;
         });
 
         if (!string.IsNullOrWhiteSpace(storageOptions.AccessKey) &&
@@ -107,6 +108,8 @@ public static class InfrastructureCoreExtensions
                 options.SecretKey = s3Section["SecretKey"] ?? string.Empty;
             if (string.IsNullOrWhiteSpace(options.BucketName))
                 options.BucketName = s3Section["BucketName"] ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(options.PublicUrl))
+                options.PublicUrl = s3Section["PublicUrl"];
             if (bool.TryParse(s3Section["ForcePathStyle"], out var fps))
                 options.ForcePathStyle = fps;
         }
@@ -123,6 +126,8 @@ public static class InfrastructureCoreExtensions
                 options.SecretKey = r2Section["SecretKey"] ?? options.SecretKey;
             if (string.IsNullOrWhiteSpace(options.BucketName))
                 options.BucketName = r2Section["BucketName"] ?? options.BucketName;
+            if (string.IsNullOrWhiteSpace(options.PublicUrl))
+                options.PublicUrl = r2Section["PublicUrl"];
         }
 
         return options;
