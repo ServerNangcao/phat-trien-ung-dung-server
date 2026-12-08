@@ -1,0 +1,121 @@
+# ──────────────────────────────────────────────────────────
+# Docker Compose — Ticketing Modular Monolith
+# Dev profile: bao gồm MinIO cho object storage
+# Giới hạn bộ nhớ theo điểm 8 trong kế hoạch kiến trúc
+# ──────────────────────────────────────────────────────────
+
+services:
+  # ─── PostgreSQL ───
+  ticketing-db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      PGDATA: /var/lib/postgresql/data
+      POSTGRES_DB: ${POSTGRES_DB:-ticketing}
+      POSTGRES_USER: ${POSTGRES_USER:-ticketing_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-123456}
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ticketing_app} -d ${POSTGRES_DB:-ticketing}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─── Redis ───
+  ticketing-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: >
+      redis-server
+      --maxmemory 100mb
+      --maxmemory-policy allkeys-lru
+      --save ""
+      --appendonly no
+    ports:
+      - "6379:6379"
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─── MinIO (dev only — S3-compatible object storage) ───
+  ticketing-minio:
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3__AccessKey:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3__SecretKey:-minioadmin}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - miniodata:/data
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─── Backend API ───
+  ticketing-api:
+    image: ${TICKETING_API_IMAGE:-ticketing-api:latest}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8080
+      ApplyMigrationsOnStartup: ${APPLY_MIGRATIONS:-true}
+      ConnectionStrings__DefaultConnection: Host=ticketing-db;Port=5432;Database=${POSTGRES_DB:-ticketing};Username=${POSTGRES_USER:-ticketing_app};Password=${POSTGRES_PASSWORD:-123456}
+      ConnectionStrings__Redis: ticketing-redis:6379
+      ConnectionStrings__Hangfire: Host=ticketing-db;Port=5432;Database=${POSTGRES_DB:-ticketing};Username=${POSTGRES_USER:-ticketing_app};Password=${POSTGRES_PASSWORD:-123456}
+      Jwt__Secret: ${Jwt__Secret:-SuperSecretKeyAtLeast32Characters!!}
+      Jwt__Issuer: ${Jwt__Issuer:-ticketing-api}
+      Jwt__Audience: ${Jwt__Audience:-ticketing-client}
+      S3__ServiceUrl: ${S3__ServiceUrl:-http://ticketing-minio:9000}
+      S3__AccessKey: ${S3__AccessKey:-minioadmin}
+      S3__SecretKey: ${S3__SecretKey:-minioadmin}
+      S3__BucketName: ${S3__BucketName:-ticketing}
+      S3__PublicUrl: ${S3__PublicUrl:-}
+      S3__ForcePathStyle: "true"
+      Smtp__Enabled: ${SMTP_ENABLED:-false}
+      Smtp__Host: ${SMTP_HOST:-}
+      Smtp__Port: ${SMTP_PORT:-587}
+      Smtp__Username: ${SMTP_USERNAME:-}
+      Smtp__Password: ${SMTP_PASSWORD:-}
+      Smtp__FromEmail: ${SMTP_FROM_EMAIL:-no-reply@sukienbanve.id.vn}
+      Smtp__FromName: ${SMTP_FROM_NAME:-Ticketing Platform}
+      Smtp__UseStartTls: ${SMTP_USE_STARTTLS:-true}
+    depends_on:
+      ticketing-db:
+        condition: service_healthy
+      ticketing-redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 640M
+
+volumes:
+  pgdata:
+  miniodata:
