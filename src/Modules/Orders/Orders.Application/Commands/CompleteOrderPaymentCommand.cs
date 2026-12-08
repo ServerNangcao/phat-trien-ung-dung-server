@@ -40,6 +40,8 @@ public sealed class CompleteOrderPaymentCommandHandler : IRequestHandler<Complet
             return Result<PaymentCompletionResult>.Failure(Error.NotFound($"Order {request.OrderId} not found."));
 
         // Idempotency: gateways retry IPN until acknowledged; replays must never re-process.
+        // A Cancelled order is swallowed here on purpose: its late IPN must not resurrect it into
+        // PaidAfterExpiry (pinned by OrderApiTests.Cancel_PendingOrder_MarksCancelledAndReleasesReservation).
         if (order.Status is OrderStatus.Paid or OrderStatus.PaidAfterExpiry
             or OrderStatus.Refunded or OrderStatus.RefundRequested or OrderStatus.Cancelled)
         {
