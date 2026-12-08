@@ -154,7 +154,8 @@ public sealed class Order : Entity
 
     /// <summary>
     /// Payment arrived after the reservation expired (ADR-0003). The order is paid but must be refunded,
-    /// and ticket issuance must not proceed.
+    /// and ticket issuance must not proceed. Valid only from Pending; a Cancelled order's late IPN is
+    /// swallowed by the idempotency gate instead (see CompleteOrderPaymentCommand).
     /// </summary>
     /// <param name="now">The current UTC timestamp.</param>
     /// <param name="reason">Why the payment is being refunded.</param>

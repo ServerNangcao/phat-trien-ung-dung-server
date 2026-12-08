@@ -10,6 +10,8 @@ namespace Ticketing.Modules.Orders.Infrastructure.Outbox;
 /// </summary>
 public sealed class OutboxRepository : IOutbox
 {
+    private const int MaxRetries = 5;
+
     private readonly OrdersDbContext _dbContext;
 
     public OutboxRepository(OrdersDbContext dbContext)
@@ -17,22 +19,31 @@ public sealed class OutboxRepository : IOutbox
         _dbContext = dbContext;
     }
 
+    /// <summary>
+    /// Adds an outbox message to the change tracker. Rides the ambient unit-of-work transaction.
+    /// </summary>
     public async Task AddAsync(OutboxMessage message, CancellationToken cancellationToken = default)
     {
         await _dbContext.Set<OutboxMessage>().AddAsync(message, cancellationToken);
     }
 
+    /// <summary>
+    /// Retrieves up to <paramref name="batchSize"/> unprocessed outbox messages whose retry count is under the ceiling.
+    /// </summary>
     public async Task<IReadOnlyList<OutboxMessage>> GetUnprocessedAsync(int batchSize, CancellationToken cancellationToken = default)
     {
         // Rows past the retry ceiling are dead-lettered: they stay visible in the table
         // for operator inspection but no longer block the delivery pipeline.
         return await _dbContext.Set<OutboxMessage>()
-            .Where(m => m.ProcessedAt == null && m.RetryCount < 5)
+            .Where(m => m.ProcessedAt == null && m.RetryCount < MaxRetries)
             .OrderBy(m => m.CreatedAt)
             .Take(batchSize)
             .ToListAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// Marks an outbox message as successfully processed.
+    /// </summary>
     public async Task MarkProcessedAsync(Guid id, CancellationToken cancellationToken = default)
     {
         var message = await _dbContext.Set<OutboxMessage>().FindAsync([id], cancellationToken);
@@ -43,6 +54,9 @@ public sealed class OutboxRepository : IOutbox
         }
     }
 
+    /// <summary>
+    /// Marks an outbox message delivery attempt as failed, incrementing the retry count.
+    /// </summary>
     public async Task MarkFailedAsync(Guid id, string error, CancellationToken cancellationToken = default)
     {
         var message = await _dbContext.Set<OutboxMessage>().FindAsync([id], cancellationToken);
