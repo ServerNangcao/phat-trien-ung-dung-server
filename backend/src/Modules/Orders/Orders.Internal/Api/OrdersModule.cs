@@ -928,6 +928,62 @@ public static class OrdersModule
         .WithTags("Payments")
         .AllowAnonymous();
 
+        // ───────────────────────────────────────────────
+        // Admin: Webhook log dashboard
+        // ───────────────────────────────────────────────
+        paymentsGroup.MapGet("/admin/webhooks", async (
+            OrdersDbContext db,
+            string? provider,
+            int limit,
+            CancellationToken ct) =>
+        {
+            var query = db.PaymentWebhookLogs.AsNoTracking().AsQueryable();
+            if (!string.IsNullOrWhiteSpace(provider))
+                query = query.Where(w => string.Equals(w.Provider, provider, StringComparison.OrdinalIgnoreCase));
+
+            var logs = await query
+                .OrderByDescending(w => w.ReceivedAt)
+                .Take(Math.Min(limit <= 0 ? 50 : limit, 200))
+                .Select(w => new
+                {
+                    w.Id,
+                    w.Provider,
+                    w.TxnRef,
+                    w.SignatureValid,
+                    w.ReceivedAt,
+                    payloadLength = w.Payload.Length
+                })
+                .ToListAsync(ct);
+
+            return Results.Ok(logs);
+        })
+        .WithName("ListPaymentWebhookLogs")
+        .WithTags("Admin")
+        .RequireAuthorization(p => p.RequireRole("Admin"));
+
+        paymentsGroup.MapGet("/admin/webhooks/{id:guid}", async (
+            Guid id,
+            OrdersDbContext db,
+            CancellationToken ct) =>
+        {
+            var log = await db.PaymentWebhookLogs.AsNoTracking()
+                .FirstOrDefaultAsync(w => w.Id == id, ct);
+            if (log is null)
+                return Results.NotFound();
+            return Results.Ok(new
+            {
+                log.Id,
+                log.Provider,
+                log.TxnRef,
+                log.SignatureValid,
+                log.ReceivedAt,
+                log.Payload
+            });
+        })
+        .WithName("GetPaymentWebhookLog")
+        .WithTags("Admin")
+        .RequireAuthorization(p => p.RequireRole("Admin"));
+
         return app;
     }
 

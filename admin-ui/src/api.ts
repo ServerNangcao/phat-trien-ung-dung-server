@@ -38,6 +38,19 @@ export interface Attendee {
 
 export type RefundStatus = "Pending" | "Processed" | "Rejected";
 
+export interface WebhookLogSummary {
+  id: string;
+  provider: string;
+  txnRef: string;
+  signatureValid: boolean;
+  receivedAt: string;
+  payloadLength: number;
+}
+
+export interface WebhookLogDetail extends Omit<WebhookLogSummary, "payloadLength"> {
+  payload: string;
+}
+
 export interface RefundRequest {
   id: string;
   orderId: string;
@@ -103,4 +116,16 @@ export const ordersApi = {
       approve,
       adminNote,
     }),
+};
+
+export const webhooksApi = {
+  list: (opts?: { provider?: string; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (opts?.provider) params.set("provider", opts.provider);
+    if (opts?.limit) params.set("limit", String(opts.limit));
+    const qs = params.toString();
+    return get<WebhookLogSummary[]>(`/api/payments/admin/webhooks${qs ? `?${qs}` : ""}`);
+  },
+
+  detail: (id: string) => get<WebhookLogDetail>(`/api/payments/admin/webhooks/${encodeURIComponent(id)}`),
 };
