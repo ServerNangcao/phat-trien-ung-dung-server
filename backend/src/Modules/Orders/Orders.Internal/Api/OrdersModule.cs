@@ -6,12 +6,16 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Orders.Contracts;
 using Orders.Internal.Application;
 using Orders.Internal.Domain;
 using Orders.Internal.Infrastructure;
 using Ticketing.Contracts;
 using Ticketing.Infrastructure.Core;
+using Orders.Internal.PaymentServices;
+using System.Text.Json;
+using System.IO;
 
 namespace Orders.Internal.Api;
 
@@ -24,6 +28,8 @@ internal sealed record CheckoutOrderRequest(
 internal sealed record CreateRefundBody(
     Guid OrderId,
     string Reason);
+
+internal sealed record CreateVnPayPaymentInput(Guid OrderId, string? BankCode = null);
 
 /// <summary>
 /// Điểm vào duy nhất (public) của module Orders.
@@ -44,6 +50,14 @@ public static class OrdersModule
 
         services.AddScoped<IOrdersModuleApi, OrdersModuleApi>();
         services.AddHostedService<OrderExpiryWorker>();
+
+        // Đăng ký cấu hình và dịch vụ thanh toán VNPay / MoMo
+        var paymentSection = configuration.GetSection(PaymentOptions.SectionName);
+        services.Configure<PaymentOptions>(paymentSection);
+        services.Configure<VnPayOptions>(paymentSection.GetSection(nameof(PaymentOptions.VnPay)));
+        services.Configure<MoMoOptions>(paymentSection.GetSection(nameof(PaymentOptions.MoMo)));
+        services.AddScoped<VnPayPaymentService>();
+        services.AddScoped<MoMoPaymentService>();
 
         return services;
     }
@@ -555,6 +569,365 @@ public static class OrdersModule
         .WithTags("Refunds")
         .RequireAuthorization(p => p.RequireRole("Admin"));
 
+        // ───────────────────────────────────────────────
+        // Thanh toán VNPay & MoMo
+        // ───────────────────────────────────────────────
+        var paymentsGroup = app.MapGroup("/api/payments");
+
+        // VNPay: Tạo URL thanh toán cho đơn hàng Pending
+        paymentsGroup.MapPost("/vnpay/create", async (
+            HttpContext context,
+            CreateVnPayPaymentInput input,
+            VnPayPaymentService vnpay,
+            IOptions<VnPayOptions> vnPayOptions,
+            OrdersDbContext db,
+            ITicketingModuleApi ticketingApi,
+            CancellationToken ct) =>
+        {
+            if (!TryGetCurrentUserId(context.User, out var currentUserId))
+                return Results.Unauthorized();
+
+            var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == input.OrderId, ct);
+            if (order is null)
+                return Results.NotFound(new { error = "Không tìm thấy đơn hàng." });
+
+            if (order.CustomerId != currentUserId && !context.User.IsInRole("Admin"))
+                return Results.Forbid();
+
+            if (order.Status != OrderStatus.Pending)
+                return Results.Conflict(new { error = "Đơn hàng không ở trạng thái chờ thanh toán." });
+
+            var reservation = await ticketingApi.GetReservationAsync(order.ReservationId, ct);
+            if (reservation is null || reservation.ExpiresAtUtc <= DateTime.UtcNow)
+                return Results.Conflict(new { error = "Lượt giữ vé đã hết hạn." });
+
+            var apiBaseUrl = $"{context.Request.Scheme}://{context.Request.Host}";
+            var vnPayOpts = vnPayOptions.Value;
+            var returnUrl = string.IsNullOrWhiteSpace(vnPayOpts.ReturnUrl) ? $"{apiBaseUrl}/api/payments/vnpay/return" : vnPayOpts.ReturnUrl;
+            var ipnUrl = string.IsNullOrWhiteSpace(vnPayOpts.IpvUrl) ? $"{apiBaseUrl}/api/payments/vnpay/ipn" : vnPayOpts.IpvUrl;
+
+            var paymentUrl = vnpay.CreatePaymentUrl(
+                txnRef: order.Id.ToString("N"),
+                amountVnd: order.TotalAmount,
+                orderInfo: $"Thanh toán đơn {FormatOrderCode(order.Id)} - {order.CustomerName}",
+                returnUrl: returnUrl,
+                ipnUrl: ipnUrl,
+                bankCode: input.BankCode);
+
+            return Results.Ok(new { paymentUrl });
+        })
+        .WithName("CreateVnPayPayment")
+        .WithTags("Payments")
+        .RequireAuthorization()
+        .RequireRateLimiting("orders-checkout");
+
+        // VNPay: IPN (Instant Payment Notification) - VNPay gọi về endpoint này
+        paymentsGroup.MapPost("/vnpay/ipn", async (
+            HttpContext context,
+            VnPayPaymentService vnpay,
+            OrdersDbContext db,
+            ITicketingModuleApi ticketingApi,
+            IEventsModuleApi eventsApi,
+            CancellationToken ct) =>
+        {
+            var query = context.Request.Query;
+            var paramsDict = query.ToDictionary(k => k.Key, v => v.Value.ToString());
+            
+            var secureHash = paramsDict.GetValueOrDefault("vnp_SecureHash", "");
+            if (!vnpay.VerifyIpnSignature(paramsDict, secureHash))
+            {
+                return Results.Json(new { RspCode = "97", Message = "Invalid signature" }, statusCode: 200);
+            }
+
+            var txnRef = paramsDict.GetValueOrDefault("vnp_TxnRef", "");
+            if (!Guid.TryParse(txnRef, out var orderId))
+            {
+                return Results.Json(new { RspCode = "01", Message = "Order not found" }, statusCode: 200);
+            }
+
+            var responseCode = VnPayPaymentService.GetResponseCode(paramsDict);
+            var amountVnd = VnPayPaymentService.GetAmountVnd(paramsDict);
+            var providerTxnNo = VnPayPaymentService.GetTransactionNo(paramsDict);
+
+            var order = await db.Orders
+                .Include(o => o.Items)
+                .FirstOrDefaultAsync(o => o.Id == orderId, ct);
+            
+            if (order is null)
+            {
+                return Results.Json(new { RspCode = "01", Message = "Order not found" }, statusCode: 200);
+            }
+
+            // Ghi log webhook
+            var webhookLog = PaymentWebhookLog.Create("VNPAY", txnRef,
+                JsonSerializer.Serialize(paramsDict), true);
+            db.PaymentWebhookLogs.Add(webhookLog);
+
+            if (!string.Equals(responseCode, "00", StringComparison.OrdinalIgnoreCase))
+            {
+                await db.SaveChangesAsync(ct);
+                return Results.Json(new { RspCode = "00", Message = "Confirm Success" }, statusCode: 200);
+            }
+
+            if (amountVnd != order.TotalAmount)
+            {
+                return Results.Json(new { RspCode = "04", Message = "Invalid amount" }, statusCode: 200);
+            }
+
+            // Xử lý theo trạng thái đơn hàng
+            if (order.Status == OrderStatus.Pending)
+            {
+                var confirmed = await ticketingApi.ConfirmReservationAsync(order.ReservationId, order.CustomerId, ct);
+                if (!confirmed)
+                {
+                    order.MarkExpired();
+                    await db.SaveChangesAsync(ct);
+                    return Results.Json(new { RspCode = "99", Message = "Reservation expired" }, statusCode: 200);
+                }
+
+                order.MarkPaid();
+
+                var payment = Payment.Create(order.Id, "VNPAY", txnRef, order.TotalAmount);
+                payment.MarkSucceeded(providerTxnNo, JsonSerializer.Serialize(paramsDict));
+                db.Payments.Add(payment);
+
+                await db.SaveChangesAsync(ct);
+
+                var eventInfo = await eventsApi.GetEventByIdAsync(order.EventId, ct);
+                var eventTitle = !string.IsNullOrWhiteSpace(eventInfo?.Title) ? eventInfo.Title : "Sự kiện";
+
+                foreach (var item in order.Items)
+                {
+                    await ticketingApi.IssueTicketsForOrderAsync(
+                        order.Id, order.EventId, order.CustomerId, order.CustomerEmail, order.CustomerName,
+                        eventTitle, item.TicketTypeId, item.TicketTypeName, item.UnitPrice, item.Quantity, ct);
+                }
+            }
+            else if (order.Status == OrderStatus.Expired)
+            {
+                // ADR-0003: Thanh toán sau khi đơn đã Expired -> PaidAfterExpiry + auto RefundRequest
+                order.MarkPaidAfterExpiry();
+
+                var payment = Payment.Create(order.Id, "VNPAY", txnRef, order.TotalAmount);
+                payment.MarkSucceeded(providerTxnNo, JsonSerializer.Serialize(paramsDict));
+                db.Payments.Add(payment);
+
+                var refund = RefundRequest.Create(order.Id, payment.Id, order.TotalAmount, "Thanh toán sau khi đơn hết hạn - tự động hoàn tiền");
+                db.RefundRequests.Add(refund);
+
+                await db.SaveChangesAsync(ct);
+            }
+            // Cancelled: idempotent gate - swallow late capture, keep Cancelled
+
+            await db.SaveChangesAsync(ct);
+            return Results.Json(new { RspCode = "00", Message = "Confirm Success" }, statusCode: 200);
+        })
+        .WithName("VnPayIpn")
+        .WithTags("Payments")
+        .AllowAnonymous(); // VNPay callback không có JWT
+
+        // VNPay: Return URL (browser redirect sau khi khách thanh toán xong)
+        paymentsGroup.MapGet("/vnpay/return", async (
+            HttpContext context,
+            VnPayPaymentService vnpay,
+            OrdersDbContext db) =>
+        {
+            var query = context.Request.Query;
+            var paramsDict = query.ToDictionary(k => k.Key, v => v.Value.ToString());
+            
+           var secureHash = paramsDict.GetValueOrDefault("vnp_SecureHash", "");
+           var isValid = vnpay.VerifyIpnSignature(paramsDict, secureHash);
+
+           var responseCode = paramsDict.GetValueOrDefault("vnp_ResponseCode", "");
+           var txnRef = paramsDict.GetValueOrDefault("vnp_TxnRef", "");
+
+            var statusText = (isValid && responseCode == "00") ? "success" : "failed";
+            var redirectUrl = $"/payment/return?status={statusText}&order={txnRef}";
+            return Results.Redirect(redirectUrl);
+        })
+        .WithName("VnPayReturn")
+        .WithTags("Payments")
+        .AllowAnonymous();
+
+        // MoMo: Tạo yêu cầu thanh toán
+        paymentsGroup.MapPost("/momo/create", async (
+            HttpContext context,
+            Guid orderId,
+            MoMoPaymentService momo,
+            IOptions<MoMoOptions> momoOptions,
+            OrdersDbContext db,
+            ITicketingModuleApi ticketingApi,
+            CancellationToken ct) =>
+        {
+            if (!TryGetCurrentUserId(context.User, out var currentUserId))
+                return Results.Unauthorized();
+
+            var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId, ct);
+            if (order is null)
+                return Results.NotFound(new { error = "Không tìm thấy đơn hàng." });
+
+            if (order.CustomerId != currentUserId && !context.User.IsInRole("Admin"))
+                return Results.Forbid();
+
+            if (order.Status != OrderStatus.Pending)
+                return Results.Conflict(new { error = "Đơn hàng không ở trạng thái chờ thanh toán." });
+
+            var reservation = await ticketingApi.GetReservationAsync(order.ReservationId, ct);
+            if (reservation is null || reservation.ExpiresAtUtc <= DateTime.UtcNow)
+                return Results.Conflict(new { error = "Lượt giữ vé đã hết hạn." });
+
+            var apiBaseUrl = $"{context.Request.Scheme}://{context.Request.Host}";
+            var momoOpts = momoOptions.Value;
+            var redirectUrl = string.IsNullOrWhiteSpace(momoOpts.ReturnUrl) ? $"{apiBaseUrl}/api/payments/momo/return" : momoOpts.ReturnUrl;
+            var notifyUrl = string.IsNullOrWhiteSpace(momoOpts.NotifyUrl) ? $"{apiBaseUrl}/api/payments/momo/ipn" : momoOpts.NotifyUrl;
+
+            var result = momo.CreatePayment(
+                orderId: order.Id.ToString("N"),
+                amountVnd: order.TotalAmount,
+                orderInfo: $"Thanh toán đơn {FormatOrderCode(order.Id)} - {order.CustomerName}",
+                redirectUrl: redirectUrl,
+                returnUrl: redirectUrl,
+                notifyUrl: notifyUrl);
+
+            // Lưu requestId để verify IPN sau
+            return Results.Ok(new 
+            {
+                payUrl = result.CreateUrl, // sẽ POST body này tới MoMo endpoint
+                orderId = result.OrderId,
+                requestId = result.RequestId,
+                amount = result.Amount,
+                signature = result.Signature,
+                fields = result.FormFields
+            });
+        })
+        .WithName("CreateMoMoPayment")
+        .WithTags("Payments")
+        .RequireAuthorization()
+        .RequireRateLimiting("orders-checkout");
+
+        // MoMo: IPN (Instant Payment Notification)
+        paymentsGroup.MapPost("/momo/ipn", async (
+            HttpContext context,
+            MoMoPaymentService momo,
+            OrdersDbContext db,
+            ITicketingModuleApi ticketingApi,
+            IEventsModuleApi eventsApi,
+            CancellationToken ct) =>
+        {
+           using var reader = new StreamReader(context.Request.Body);
+            var body = await reader.ReadToEndAsync(ct);
+
+           // Parse JSON body từ MoMo (giữ raw value để tính chữ ký đúng)
+            var paramsDict = MoMoPaymentService.ParseIpnJson(body);
+
+            var signature = paramsDict.GetValueOrDefault("signature", "");
+            if (!momo.VerifyIpnSignature(paramsDict, signature))
+            {
+                return Results.Ok(new { resultCode = -1, message = "Invalid signature" });
+            }
+
+            var orderIdStr = paramsDict.GetValueOrDefault("orderId", "");
+            if (!Guid.TryParse(orderIdStr, out var orderId))
+            {
+                return Results.Ok(new { resultCode = -1, message = "Order not found" });
+            }
+
+            var responseCode = MoMoPaymentService.GetResponseCode(paramsDict);
+            var amountVnd = MoMoPaymentService.GetAmountVnd(paramsDict);
+            var providerTxnNo = MoMoPaymentService.GetTransactionNo(paramsDict);
+            var momoRequestId = paramsDict.GetValueOrDefault("requestId", "");
+
+            var order = await db.Orders
+                .Include(o => o.Items)
+                .FirstOrDefaultAsync(o => o.Id == orderId, ct);
+            
+            if (order is null)
+            {
+                return Results.Ok(new { resultCode = -1, message = "Order not found" });
+            }
+
+            // Ghi log webhook
+            var webhookLog = PaymentWebhookLog.Create("MOMO", orderIdStr, body, true);
+            db.PaymentWebhookLogs.Add(webhookLog);
+
+            if (!string.Equals(responseCode, "0", StringComparison.OrdinalIgnoreCase))
+            {
+                await db.SaveChangesAsync(ct);
+                return Results.Ok(new { resultCode = 0, message = "Confirm Success" });
+            }
+
+            if (amountVnd != order.TotalAmount)
+            {
+                return Results.Ok(new { resultCode = -1, message = "Invalid amount" });
+            }
+
+            // Xử lý theo trạng thái đơn hàng (tương tự VNPay)
+            if (order.Status == OrderStatus.Pending)
+            {
+                var confirmed = await ticketingApi.ConfirmReservationAsync(order.ReservationId, order.CustomerId, ct);
+                if (!confirmed)
+                {
+                    order.MarkExpired();
+                    await db.SaveChangesAsync(ct);
+                    return Results.Ok(new { resultCode = -1, message = "Reservation expired" });
+                }
+
+                order.MarkPaid();
+
+                var payment = Payment.Create(order.Id, "MOMO", momoRequestId.Length > 0 ? momoRequestId : orderIdStr, order.TotalAmount);
+                payment.MarkSucceeded(providerTxnNo, body);
+                db.Payments.Add(payment);
+
+                await db.SaveChangesAsync(ct);
+
+                var eventInfo = await eventsApi.GetEventByIdAsync(order.EventId, ct);
+                var eventTitle = !string.IsNullOrWhiteSpace(eventInfo?.Title) ? eventInfo.Title : "Sự kiện";
+
+                foreach (var item in order.Items)
+                {
+                    await ticketingApi.IssueTicketsForOrderAsync(
+                        order.Id, order.EventId, order.CustomerId, order.CustomerEmail, order.CustomerName,
+                        eventTitle, item.TicketTypeId, item.TicketTypeName, item.UnitPrice, item.Quantity, ct);
+                }
+            }
+            else if (order.Status == OrderStatus.Expired)
+            {
+                order.MarkPaidAfterExpiry();
+
+                var payment = Payment.Create(order.Id, "MOMO", momoRequestId.Length > 0 ? momoRequestId : orderIdStr, order.TotalAmount);
+                payment.MarkSucceeded(providerTxnNo, body);
+                db.Payments.Add(payment);
+
+                var refund = RefundRequest.Create(order.Id, payment.Id, order.TotalAmount, "Thanh toán sau khi đơn hết hạn - tự động hoàn tiền");
+                db.RefundRequests.Add(refund);
+
+                await db.SaveChangesAsync(ct);
+            }
+
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { resultCode = 0, message = "Confirm Success" });
+        })
+        .WithName("MoMoIpn")
+        .WithTags("Payments")
+        .AllowAnonymous();
+
+       // MoMo: Return URL (redirect từ MoMo app)
+       paymentsGroup.MapGet("/momo/return", (
+           HttpContext context) =>
+       {
+          var query = context.Request.Query;
+           var queryDict = query.ToDictionary(k => k.Key, v => v.Value.ToString());
+           var resultCode = queryDict.GetValueOrDefault("resultCode", "");
+           var orderId = queryDict.GetValueOrDefault("orderId", "");
+
+           var statusText = (resultCode == "0") ? "success" : "failed";
+            var redirectUrl = $"/payment/return?status={statusText}&order={orderId}";
+            return Results.Redirect(redirectUrl);
+        })
+        .WithName("MoMoReturn")
+        .WithTags("Payments")
+        .AllowAnonymous();
+
         return app;
     }
 
@@ -589,7 +962,7 @@ public static class OrdersModule
             {
                 var existingPaymentUrl = existingOrder.Status == OrderStatus.Paid
                     ? $"/payment/return?status=success&order={existingOrder.Id}"
-                    : $"/checkout/mock-pay?orderId={existingOrder.Id}";
+                    : $"/checkout/payment?orderId={existingOrder.Id}";
 
                 return Results.Ok(new
                 {
@@ -667,7 +1040,7 @@ public static class OrdersModule
             reservationId = order.ReservationId,
             totalAmount = order.TotalAmount,
             status = order.Status,
-            paymentUrl = $"/checkout/mock-pay?orderId={order.Id}"
+            paymentUrl = $"/checkout/payment?orderId={order.Id}"
         });
     }
 

@@ -49,7 +49,7 @@
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.5.1" />
 
     <!-- MailKit -->
-    <PackageVersion Include="MailKit" Version="4.11.0" />
+    <PackageVersion Include="MailKit" Version="4.16.0" />
     <PackageVersion Include="MimeKit" Version="4.11.0" />
 
     <!-- Hangfire -->

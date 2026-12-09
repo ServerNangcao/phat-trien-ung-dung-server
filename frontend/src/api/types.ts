@@ -61,6 +61,15 @@ export interface CheckoutInput {
   phone: string;
 }
 
+export interface CheckoutResponse {
+  orderId: string;
+  orderCode: string;
+  reservationId: string;
+  totalAmount: number;
+  status: string;
+  paymentUrl: string;
+}
+
 export interface OrderPaymentDetail {
   orderId: string;
   orderCode: string;
@@ -321,4 +330,29 @@ export interface EventStaffItem {
   email: string;
   fullName: string;
   isActive: boolean;
+}
+
+// ───────────────────────────────────────────────
+// Payment Types
+// ───────────────────────────────────────────────
+export type PaymentProvider = "VNPAY" | "MOMO";
+
+export interface CreateVnPayPaymentResponse {
+  paymentUrl: string;
+}
+
+export interface CreateMoMoPaymentResponse {
+  payUrl: string;
+  orderId: string;
+  requestId: string;
+  amount: number;
+  signature: string;
+  fields: Record<string, string>;
+}
+
+export interface PaymentProviderOption {
+  id: PaymentProvider;
+  name: string;
+  description: string;
+  icon: string;
 }
