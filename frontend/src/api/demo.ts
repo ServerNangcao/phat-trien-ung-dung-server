@@ -489,7 +489,7 @@ export const demoApi = {
       redirectUrl: `/payment/return?status=failed&order=${order.orderId}`,
     };
   },
-  async createVnPayPayment(orderId: string): Promise<CreateVnPayPaymentResponse> {
+  async createVnPayPayment(orderId: string, _bankCode?: string): Promise<CreateVnPayPaymentResponse> {
     await delay(100);
     const order = JSON.parse(localStorage.getItem(demoOrderKey) ?? "null") as DemoOrderRecord | null;
     if (!order || order.orderId !== orderId || order.status !== "Pending" || order.expiresAt <= Date.now()) {

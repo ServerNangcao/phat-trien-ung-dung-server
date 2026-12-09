@@ -283,9 +283,9 @@ export const ticketingApi = {
       );
       return data;
     },
-    createVnPayPayment: async (orderId: string): Promise<CreateVnPayPaymentResponse> => {
+    createVnPayPayment: async (orderId: string, bankCode?: string): Promise<CreateVnPayPaymentResponse> => {
       if (isDemoMode) return demoApi.createVnPayPayment(orderId);
-      const { data } = await apiClient.post<CreateVnPayPaymentResponse>(`/api/payments/vnpay/create`, { orderId });
+      const { data } = await apiClient.post<CreateVnPayPaymentResponse>(`/api/payments/vnpay/create`, { orderId, bankCode });
       return data;
     },
     createMoMoPayment: async (orderId: string): Promise<CreateMoMoPaymentResponse> => {

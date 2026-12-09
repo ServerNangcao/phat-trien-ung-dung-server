@@ -350,9 +350,11 @@ export interface CreateMoMoPaymentResponse {
   fields: Record<string, string>;
 }
 
+import { type ReactNode } from "react";
+
 export interface PaymentProviderOption {
   id: PaymentProvider;
   name: string;
   description: string;
-  icon: string;
+  icon: ReactNode;
 }

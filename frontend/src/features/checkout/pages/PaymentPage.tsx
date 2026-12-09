@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, Clock3, ShieldCheck, XCircle, CreditCard, Smartphone, ExternalLink } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Clock3, ShieldCheck, XCircle, ExternalLink } from "lucide-react";
+import { VnPayIcon, MoMoIcon } from "../../../components/icons/PaymentIcons";
 import { ticketingApi } from "../../../api/service";
 import { PageLoading } from "../../../components/common/PageLoading";
 import type { CreateVnPayPaymentResponse, CreateMoMoPaymentResponse, PaymentProvider } from "../../../api/types";
@@ -13,12 +14,12 @@ interface PaymentProviderOption {
   id: PaymentProvider;
   name: string;
   description: string;
-  icon: string;
+  icon: React.ReactNode;
 }
 
 const PROVIDERS: PaymentProviderOption[] = [
-  { id: "VNPAY", name: "VNPay", description: "ATM, Internet Banking, QR Code", icon: "🏦" },
-  { id: "MOMO", name: "MoMo", description: "Ví điện tử MoMo", icon: "💜" },
+  { id: "VNPAY", name: "VNPay", description: "ATM, Internet Banking, QR Code", icon: <VnPayIcon size={28} /> },
+  { id: "MOMO", name: "MoMo", description: "Ví điện tử MoMo", icon: <MoMoIcon size={28} /> },
 ];
 
 export function PaymentPage() {
@@ -29,6 +30,7 @@ export function PaymentPage() {
 
   const [selectedProvider, setSelectedProvider] = useState<PaymentProvider>("VNPAY");
   const [redirecting, setRedirecting] = useState(false);
+  const [selectedBankCode, setSelectedBankCode] = useState<string | undefined>();
 
   const orderQuery = useQuery({
     queryKey: ["order", orderId],
@@ -38,6 +40,29 @@ export function PaymentPage() {
 
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [actionError, setActionError] = useState("");
+
+  // VNPay supported bank codes (sandbox subset)
+  const VNPAY_BANK_CODES = [
+    { code: undefined, label: "Tất cả (Chọn khi thanh toán)" },
+    { code: "NCB", label: "Ngân hàng NCB" },
+    { code: "VNPAYQR", label: "VNPay QR Code" },
+    { code: "INTCARD", label: "Quốc tế (Visa/Master/JCB)" },
+    { code: "VNBANK", label: "Vietcombank" },
+    { code: "BIDV", label: "BIDV" },
+    { code: "MBBANK", label: "MB Bank" },
+    { code: "TECHCOMBANK", label: "Techcombank" },
+    { code: "ACB", label: "ACB" },
+    { code: "VPBANK", label: "VPBank" },
+    { code: "VIETINBANK", label: "VietinBank" },
+    { code: "AGRIBANK", label: "Agribank" },
+    { code: "SHB", label: "SHB" },
+    { code: "SCB", label: "SCB" },
+    { code: "EXIMBANK", label: "Eximbank" },
+    { code: "MSB", label: "MSB" },
+    { code: "NAMABANK", label: "Nam A Bank" },
+    { code: "HDBANK", label: "HDBank" },
+    { code: "DONGA", label: "DongA Bank" },
+  ];
 
   useEffect(() => {
     const expiresAt = orderQuery.data?.expiresAt;
@@ -54,11 +79,10 @@ export function PaymentPage() {
   }, [orderQuery.data?.expiresAt]);
 
   const vnPayMutation = useMutation({
-    mutationFn: () => ticketingApi.orders.createVnPayPayment(orderId),
+    mutationFn: () => ticketingApi.orders.createVnPayPayment(orderId, selectedBankCode),
     onSuccess: (res: CreateVnPayPaymentResponse) => {
       setActionError("");
       setRedirecting(true);
-      // Redirect tới trang thanh toán VNPay (demo mode trả về URL nội bộ)
       window.location.href = res.paymentUrl;
     },
     onError: (err: unknown) => {
@@ -79,12 +103,10 @@ export function PaymentPage() {
       setRedirecting(true);
       const entryFields = Object.entries(res.fields ?? {});
       if (entryFields.length === 0) {
-        // Demo mode: payUrl là URL redirect nội bộ (chẳng hạn /payment/return)
         const url = new URL(res.payUrl, window.location.origin);
         window.location.href = url.pathname + url.search + url.hash;
         return;
       }
-      // Production: POST form các fields mà backend đã ký về MoMo endpoint
       const form = document.createElement("form");
       form.method = "POST";
       form.action = res.payUrl;
@@ -156,13 +178,14 @@ export function PaymentPage() {
 
   const order = orderQuery.data;
   const isBusy = vnPayMutation.isPending || moMoMutation.isPending || cancelMutation.isPending;
+  const canPay = order.status === "Pending" && secondsLeft !== null && secondsLeft > 0;
+
+  const showBankSelector = selectedProvider === "VNPAY" && canPay && !isBusy && !redirecting;
   const recipientDisplay = [order.customerName, order.customerEmail].filter(Boolean).join(" · ");
   const countdownText =
     secondsLeft !== null
       ? `${String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:${String(secondsLeft % 60).padStart(2, "0")}`
       : null;
-
-  const canPay = order.status === "Pending" && secondsLeft !== null && secondsLeft > 0;
 
   return (
     <div className="mx-auto max-w-[680px] page-enter px-5 pb-20 pt-10 lg:px-8">
@@ -252,6 +275,29 @@ export function PaymentPage() {
           </div>
         </div>
 
+        {showBankSelector && (
+          <div className="mt-4">
+            <label className="block text-sm font-medium text-[#182226] mb-2">
+              Chọn ngân hàng / phương thức (tuỳ chọn)
+            </label>
+            <select
+              value={selectedBankCode ?? ""}
+              onChange={(e) => setSelectedBankCode(e.target.value || undefined)}
+              disabled={isBusy || redirecting}
+              className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-[#182226] focus:outline-none focus:ring-2 focus:ring-[#F05B45] focus:border-transparent transition"
+            >
+              {VNPAY_BANK_CODES.map((bank) => (
+                <option key={bank.code ?? "all"} value={bank.code ?? ""}>
+                  {bank.label}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-[#526066]">
+              Để trống để chọn trên trang VNPay. Mã ngân hàng: <code className="font-mono">vnp_BankCode</code>.
+            </p>
+          </div>
+        )}
+
         {actionError && <div className="alert-error mt-4">{actionError}</div>}
 
         <div className="mt-6 flex flex-col gap-3 sm:flex-row">
@@ -267,7 +313,7 @@ export function PaymentPage() {
             }}
             className="btn-primary flex-1 justify-center"
           >
-            {selectedProvider === "VNPAY" ? <CreditCard size={17} /> : <Smartphone size={17} />}
+            {selectedProvider === "VNPAY" ? <VnPayIcon size={17} /> : <MoMoIcon size={17} />}
             {vnPayMutation.isPending || moMoMutation.isPending
               ? "Đang chuyển hướng..."
               : `Thanh toán bằng ${selectedProvider === "VNPAY" ? "VNPay" : "MoMo"}`}
