@@ -8,6 +8,7 @@ import type {
   CategoryDto,
   CheckInScanResponse,
   CheckoutInput,
+  CheckoutResponse,
   CreateOrganizerEventInput,
   CreateTicketTypeInput,
   EventItem,
@@ -28,6 +29,10 @@ import type {
   UserProfileResponse,
   UserRole,
   VenueDto,
+  // Payment types
+  CreateVnPayPaymentResponse,
+  CreateMoMoPaymentResponse,
+  PaymentProviderOption,
 } from "./types";
 
 const DEFAULT_IMAGES = [
@@ -254,13 +259,14 @@ export const ticketingApi = {
       expiresAt: expiresAtMs,
     };
   },
-  checkout: async (input: CheckoutInput) => {
+  checkout: async (input: CheckoutInput): Promise<CheckoutResponse> => {
     if (isDemoMode) return demoApi.checkout(input);
-    const { data } = await apiClient.post<{ orderId?: string; paymentUrl: string }>("/api/orders", input);
+    const { data } = await apiClient.post<CheckoutResponse>("/api/orders", input);
     return data;
   },
   orders: {
     get: async (orderId: string): Promise<OrderPaymentDetail> => {
+      if (isDemoMode) return demoApi.orderDetail(orderId);
       const { data } = await apiClient.get<OrderPaymentDetail>(`/api/orders/${orderId}`);
       return data;
     },
@@ -271,10 +277,28 @@ export const ticketingApi = {
       return data;
     },
     cancel: async (orderId: string): Promise<{ orderId: string; status: string; redirectUrl: string }> => {
+      if (isDemoMode) return demoApi.cancelOrder(orderId);
       const { data } = await apiClient.post<{ orderId: string; status: string; redirectUrl: string }>(
         `/api/orders/${orderId}/cancel`,
       );
       return data;
+    },
+    createVnPayPayment: async (orderId: string, bankCode?: string): Promise<CreateVnPayPaymentResponse> => {
+      if (isDemoMode) return demoApi.createVnPayPayment(orderId);
+      const { data } = await apiClient.post<CreateVnPayPaymentResponse>(`/api/payments/vnpay/create`, { orderId, bankCode });
+      return data;
+    },
+    createMoMoPayment: async (orderId: string): Promise<CreateMoMoPaymentResponse> => {
+      if (isDemoMode) return demoApi.createMoMoPayment(orderId);
+      const { data } = await apiClient.post<CreateMoMoPaymentResponse>(`/api/payments/momo/create`, { orderId });
+      return data;
+    },
+    getPaymentProviders: async (): Promise<PaymentProviderOption[]> => {
+      // Danh sách cổng thanh toán khả dụng
+      return [
+        { id: "VNPAY", name: "VNPay", description: "Thanh toán qua VNPay (ATM, Internet Banking, QR Code)", icon: "🏦" },
+        { id: "MOMO", name: "MoMo", description: "Thanh toán qua ví điện tử MoMo", icon: "💜" },
+      ];
     },
   },
   tickets: async (): Promise<PurchasedTicket[]> => {

@@ -199,6 +199,11 @@ namespace Orders.Internal.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
                     b.Property<string>("Payload")
                         .IsRequired()
                         .HasColumnType("jsonb");
@@ -223,6 +228,13 @@ namespace Orders.Internal.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("ix_webhooklogs_idempotency_key");
+
+                    b.HasIndex("ReceivedAt")
+                        .HasDatabaseName("ix_webhooklogs_receivedat");
 
                     b.HasIndex("Provider", "TxnRef")
                         .HasDatabaseName("ix_webhooklogs_txnref");

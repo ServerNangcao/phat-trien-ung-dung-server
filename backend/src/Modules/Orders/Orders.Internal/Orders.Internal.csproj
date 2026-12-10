@@ -17,12 +17,18 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="FluentValidation" />
     <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
   </ItemGroup>
+
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);ASPDEPR002</NoWarn>
+  </PropertyGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Orders.Tests" />
     <InternalsVisibleTo Include="Architecture.Tests" />
     <InternalsVisibleTo Include="Integration.Tests" />
+    <InternalsVisibleTo Include="Unit.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 
