@@ -223,13 +223,13 @@ public class ConcurrentWebhookRaceConditionTests
         params2.Remove("vnp_SecureHash");
 
         // Force same idempotency key by manually creating command
-        var cmd2 = new HandleVnPayIpnCommand(
+        var secondCommand = new HandleVnPayIpnCommand(
             orderId.ToString(),
             hash2,
             params2,
             idempotencyKey); // SAME KEY!
 
-        var result2 = await handler.HandleAsync(cmd2, CancellationToken.None);
+        var result2 = await handler.HandleAsync(secondCommand, CancellationToken.None);
         
         // The idempotency key prevents this request from being processed a second time.
         result2.RspCode.Should().Be("00");
