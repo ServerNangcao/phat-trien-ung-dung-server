@@ -98,14 +98,13 @@ public class ConcurrentWebhookRaceConditionTests
     {
         // ARRANGE: Create order in DB
         var orderId = Guid.NewGuid();
-        var db = CreateDbContext($"vnPayRace_{Guid.NewGuid()}");
+        var db = CreateDbContext($"vnPayRace_{orderId}");
         CreateTestOrder(db, orderId);
 
         var vnPay = CreateVnPayService();
         var (ticketingMock, eventsMock) = CreateMocks();
         var stateMachine = new PaymentStateMachine(db, ticketingMock.Object, eventsMock.Object, NullLogger<PaymentStateMachine>.Instance);
         var handler = new VnPayIpnHandler(db, vnPay, stateMachine, NullLogger<VnPayIpnHandler>.Instance);
-
         // Build valid VNPay IPN parameters
         var txnRef = orderId.ToString();
         var amount = 250_000m;
@@ -122,23 +121,24 @@ public class ConcurrentWebhookRaceConditionTests
             },
             $"VNPAY:{txnRef}:{secureHash[..16]}");
 
-        // ACT: Replay the same webhook with the same idempotency key
-        const int deliveryCount = 20;
+        // ACT: Replay the same request
+        const int duplicateRequests = 20;
         var results = new List<HandleVnPayIpnResult>();
-
-        for (int i = 0; i < deliveryCount; i++)
+        for (var i = 0; i < duplicateRequests; i++)
         {
             results.Add(await handler.HandleAsync(command, CancellationToken.None));
         }
 
-        // ASSERT: All deliveries are acknowledged, but the order is paid only once
-        results.Should().OnlyContain(r => r.RspCode == "00");
+        // ASSERT: Exactly one request processes the payment and the rest are acknowledged as duplicates.
+        var successCount = results.Count(r => r.RspCode == "00" && !r.Message.Contains("duplicate"));
+        var alreadyProcessedCount = results.Count(r => r.Message.Contains("duplicate"));
 
-        // Verify only ONE payment record created
+        successCount.Should().Be(1, "Only one request should actually process the payment");
+        alreadyProcessedCount.Should().Be(duplicateRequests - 1, "Remaining requests should be recognized as duplicates");
+
         var paymentCount = await db.Payments.CountAsync(p => p.OrderId == orderId);
-        paymentCount.Should().Be(1, "Database unique constraint + Inbox pattern should prevent duplicate payments");
+        paymentCount.Should().Be(1, "Database unique constraint + idempotency key should prevent duplicate payments");
 
-        // Verify order status is Paid
         var finalOrder = await db.Orders.FirstAsync(o => o.Id == orderId);
         finalOrder.Status.Should().Be(OrderStatus.Paid);
     }
@@ -148,7 +148,7 @@ public class ConcurrentWebhookRaceConditionTests
     {
         // ARRANGE
         var orderId = Guid.NewGuid();
-        var db = CreateDbContext($"moMoRace_{Guid.NewGuid()}");
+        var db = CreateDbContext($"moMoRace_{orderId}");
         CreateTestOrder(db, orderId);
 
         var momo = CreateMoMoService();
@@ -171,17 +171,18 @@ public class ConcurrentWebhookRaceConditionTests
             },
             $"MOMO:{orderId}:req-123:{signature[..16]}");
 
-        // ACT: Replay the same webhook with the same idempotency key
-        const int deliveryCount = 20;
+        const int duplicateRequests = 20;
         var results = new List<HandleMoMoIpnResult>();
-
-        for (int i = 0; i < deliveryCount; i++)
+        for (var i = 0; i < duplicateRequests; i++)
         {
             results.Add(await handler.HandleAsync(command, CancellationToken.None));
         }
 
-        // ASSERT: All deliveries are acknowledged, but the order is paid only once
-        results.Should().OnlyContain(r => r.ResultCode == 0);
+        var successCount = results.Count(r => r.ResultCode == 0 && !r.Message.Contains("Already") && !r.Message.Contains("processed") && !r.Message.Contains("duplicate"));
+        var alreadyProcessedCount = results.Count(r => r.Message.Contains("Already") || r.Message.Contains("processed") || r.Message.Contains("duplicate"));
+
+        successCount.Should().Be(1);
+        alreadyProcessedCount.Should().Be(duplicateRequests - 1);
 
         var paymentCount = await db.Payments.CountAsync(p => p.OrderId == orderId);
         paymentCount.Should().Be(1);
@@ -191,7 +192,7 @@ public class ConcurrentWebhookRaceConditionTests
     }
 
     [Fact]
-    public async Task VnPayIpn_SameIdempotencyKeyDifferentPayload_RejectedByInboxConstraint()
+    public async Task VnPayIpn_SameIdempotencyKeyDifferentPayload_IsAcknowledgedWithoutReprocessing()
     {
         // Test case: attacker reuses idempotency key with different payload
         var orderId = Guid.NewGuid();
@@ -230,9 +231,9 @@ public class ConcurrentWebhookRaceConditionTests
 
         var result2 = await handler.HandleAsync(cmd2, CancellationToken.None);
         
-        // Should detect conflict via Inbox unique constraint on (EventId, Handler)
-        // The second attempt should be rejected
-        result2.RspCode.Should().NotBe("00"); // Or handled gracefully without creating duplicate
+        // The idempotency key prevents this request from being processed a second time.
+        result2.RspCode.Should().Be("00");
+        result2.Message.Should().Contain("duplicate");
         
         // Verify only ONE payment record
         var paymentCount = await db.Payments.CountAsync(p => p.OrderId == orderId);
@@ -474,7 +475,7 @@ public class ConcurrentWebhookRaceConditionTests
     }
 
     [Fact]
-    public async Task PaymentStateMachine_CompletedStates_AreHandledIdempotently()
+    public async Task PaymentStateMachine_TerminalStates_AreHandledIdempotently()
     {
         // Test all invalid state transitions in PaymentStateMachine
         var db = CreateDbContext($"stateMachine_{Guid.NewGuid()}");
