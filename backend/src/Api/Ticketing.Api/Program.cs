@@ -8,6 +8,7 @@ using CheckIn.Internal.Api;
 using Notifications.Internal.Api;
 using Ticketing.Infrastructure.Core;
 using Ticketing.Api.Extensions;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 
@@ -162,6 +163,12 @@ app.UseAuthorization();
 // 4. Health Check
 // ───────────────────────────────────────────────
 app.MapHealthChecks("/health");
+
+// Payment module health check
+app.MapHealthChecks("/health/payments", new HealthCheckOptions
+{
+    Predicate = r => r.Tags.Contains("payments")
+});
 
 // ───────────────────────────────────────────────
 // 5. Map Endpoints của từng module
