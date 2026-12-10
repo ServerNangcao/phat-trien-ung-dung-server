@@ -7,7 +7,7 @@ import { LoginPage } from "../features/auth/pages/LoginPage";
 import { DiscoverPage } from "../features/events/pages/DiscoverPage";
 import { EventDetailPage } from "../features/events/pages/EventDetailPage";
 import { CheckoutPage } from "../features/checkout/pages/CheckoutPage";
-import { MockPaymentPage } from "../features/checkout/pages/MockPaymentPage";
+import { PaymentPage } from "../features/checkout/pages/PaymentPage";
 import { PaymentReturnPage } from "../features/checkout/pages/PaymentReturnPage";
 import { MyTicketsPage } from "../features/my-tickets/pages/MyTicketsPage";
 import { StaffCheckInPage } from "../features/checkin/pages/StaffCheckInPage";
@@ -40,10 +40,10 @@ function App() {
               }
             />
             <Route
-              path="/checkout/mock-pay"
+              path="/checkout/payment"
               element={
                 <RequireAuth user={session.user}>
-                  <MockPaymentPage />
+                  <PaymentPage />
                 </RequireAuth>
               }
             />

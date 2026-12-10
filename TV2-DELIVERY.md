@@ -40,7 +40,14 @@ Playwright Chromium once (`npx playwright install chromium`).
    idempotent replay ack, reservation validity checked via the Ticketing port:
    - active reservation → `MarkAsPaid` → `OrderPaid` domain event
    - expired reservation → `MarkAsPaidAfterExpiry` (ADR-0003) + auto `RefundRequest`
+   - `Cancelled` order → late IPN swallowed by the idempotency gate: the order stays
+     Cancelled with no refund trail (recorded under Known limitations — "Cancelled-order
+     late captures": manual reconciliation, or a future decision to route those captures
+     through the ADR-0003 refund path)
    - Ticketing unreachable → RspCode 99 so VNPay retries (never guess)
+   Concurrent IPNs for the same order are fenced by the `xmin` row-version token:
+   exactly one commit wins, the other aborts and the gateway retries into the
+   idempotent gate.
    Domain events are mapped to integration events and written to `orders.outbox_messages`
    inside the same transaction as the state change (`OrdersDbContext.SaveChangesAsync`).
 4. Outbox delivery: module-local `OutboxDeliveryService` POSTs each event to configured
@@ -68,15 +75,26 @@ Playwright Chromium once (`npx playwright install chromium`).
    accepts an optional `discountCode`; it is validated server-side and reduces the payable
    total (`discountAmount` in the response and on the order). The redemption count commits
    in the same transaction as the order, so a rolled-back order never consumes a redemption.
-10. FR-16 MoMo wallet: `POST /api/payments/momo/create` returns the hosted payment URL
-    (HMAC-SHA256 over the documented v2 field order); `POST /api/payments/momo/ipn`
-    verifies the signature and flows through the same shared payment state machine as
-    VNPay (`CompleteOrderPaymentCommand`): idempotent replay, amount cross-check,
-    ADR-0003 late-payment handling. MoMo credentials are validated lazily on first use
-    (an unconfigured gateway answers 503 naming the missing keys), so the VNPay flow and
-    all tests run without MoMo config. Sandbox credentials are pending (same state as
-    VNPay before the setup wizard ran).
-11. FR-16 cancel order: `POST /api/orders/{id}/cancel` cancels a Pending order and
+10. FR-16 MoMo wallet: `POST /api/payments/momo/create` returns the signed form
+    fields (HMAC-SHA512 over the documented v2 alphabetical field order,
+    `notifyUrl` and `requestType` included, MoMo v2 spec). The browser posts
+    `fields` to `payUrl` (`https://test-payment.momo.vn/v2/gateway/api/create`); the
+    gateway redirects back to `GET /api/payments/momo/return`, which bounces to
+    `/payment/return?status=success|failed&order={id}`. `POST /api/payments/momo/ipn`
+    verifies the signature (JSON body, numbers kept as raw text for the hash) and
+    flows through the same shared payment state machine as VNPay: idempotent replay,
+    amount cross-check, ADR-0003 late-payment handling. MoMo credentials are validated
+    lazily on first use (an unconfigured gateway answers 503 naming the missing keys),
+    so the VNPay flow and all tests run without MoMo config. Sandbox credentials are
+    pending (same state as VNPay before the setup wizard ran).
+11. VNPay create: `POST /api/payments/vnpay/create` accepts
+    `{orderId, bankCode?}` (body, not query) and answers with the signed sandbox
+    payment URL; the optional `bankCode` maps to `vnp_BankCode` (e.g. `NCB`,
+    `VNPAYQR`, `INTCARD`). Return/IPN URLs come from `Payment:VnPay:ReturnUrl` /
+    `Payment:VnPay:IpvUrl` when configured, otherwise fall back to the request's own
+    base URL (local dev); production should set them to the public IPN URL
+    (ngrok / Cloudflare tunnel for local testing).
+12. FR-16 cancel order: `POST /api/orders/{id}/cancel` cancels a Pending order and
     releases the reservation through a new `ITicketingModuleApi.CancelReservationAsync`
     port (consumer-driven contract route: PUT `api/ticketing/reservations/{id}/cancel`).
     The release is best-effort: when Ticketing is unreachable the cancellation still
@@ -141,11 +159,11 @@ Playwright Chromium once (`npx playwright install chromium`).
 
 ## Back-office screens (TV2 auxiliary frontend)
 
-`backend/admin-ui` — Vite + React 19 + TypeScript, plain CSS (TV5 can restyle or absorb
+`admin-ui` — Vite + React 19 + TypeScript, plain CSS (TV5 can restyle or absorb
 the pages into the main portal).
 
 ```bash
-cd backend/admin-ui
+cd admin-ui
 npm install
 npm run dev        # http://localhost:5173 (CORS-allowed origin)
 npm run build      # type-checks and bundles to dist/
@@ -158,6 +176,8 @@ Pages:
   tickets with paid orders only, so a pending order's ticket is filtered out.
 - **Refunds**: status filters, approve/reject with an audit note (persisted on the
   refund request and shown after processing); approving moves the order to Refunded.
+- **Webhooks**: filter by provider (VNPay/MoMo), expand rows to view the full raw
+  IPN payload with syntax highlighting; signature validity badge per entry.
 
 The API base URL is `VITE_ORDERS_API` (default `http://localhost:5001`). Allowed browser
 origins are configured in Orders.Api `Cors:AllowedOrigins`. JWT authorization remains
@@ -225,6 +245,17 @@ TV1's host concern (policies listed above).
   answers 503 naming the missing `Payment:MoMo` keys until `PartnerCode/AccessKey/
   SecretKey` are configured. Register a sandbox app at https://developers.momo.vn and
   fill the config (user-secrets recommended) to go live.
+- **Cancelled-order late captures (ADR-0003 gap, intentional).** When the customer
+  cancels a Pending order (releasing the reservation) and a verified gateway capture
+  still arrives, the idempotency gate swallows it: the order stays `Cancelled` with
+  no `PaidAfterExpiry` and no automatic refund request. Pinned by
+  `OrderApiTests.Cancel_PendingOrder_MarksCancelledAndReleasesReservation` and
+  `CompleteOrderPaymentCommandHandlerTests.Handle_AlreadyCancelled_IsIdempotentAndReturnsCurrentStatus`.
+  Consequence: money the gateway captured on a cancelled order has no automatic
+  refund trail — a manual reconciliation step (or a future product decision to route
+  cancelled-order captures through the ADR-0003 path) is required. Crash safety is
+  unaffected: the swallow is idempotent and the `xmin` fence still bounds concurrent
+  IPNs.
 - The Ticketing HTTP routes in `HttpTicketingModuleApi` are a consumer-driven contract;
   when TV4 ships Tickets.Contracts, the adapter is the only file that may need mapping.
   New consumer-driven routes added this round: `PUT api/ticketing/reservations/{id}/cancel`
@@ -257,11 +288,15 @@ host middleware enforce JWT + roles. When wiring the modules into the host, appl
 | `POST /api/orders/discounts` | Organizer (own events) or Admin |
 | `POST /api/orders/{id}/cancel` | Authenticated Customer owning the order |
 | `POST /api/payments/momo/create` | Authenticated Customer owning the order |
+| `POST /api/payments/vnpay/create` | Authenticated Customer owning the order |
 | `POST /api/payments/momo/ipn` | Anonymous by design (gateway callback; HMAC signature is the auth) |
 | `POST /api/payments/vnpay/ipn` | Anonymous by design (gateway callback; HMAC signature is the auth) |
 | `GET /api/payments/vnpay/return` | Anonymous by design (browser redirect; signature verified) |
+| `GET /api/payments/momo/return` | Anonymous by design (browser redirect from the MoMo app) |
 | `POST /api/notifications/send` | Internal service only (service token / network-restricted) |
 | `POST /api/integration-events/ticket-issued` | Internal modules only (service token; Inbox dedupes by EventId) |
 | `POST /api/integration-events/order-paid-after-expiry` | Internal modules only (service token; Inbox dedupes by EventId) |
 | `POST /api/integration-events/refund-processed` | Internal modules only (service token; Inbox dedupes by EventId) |
 | `GET /api/notifications/order/{orderId}` | Authenticated Customer owning the order, or Admin |
+| `GET /api/payments/admin/webhooks` | Admin |
+| `GET /api/payments/admin/webhooks/{id}` | Admin |

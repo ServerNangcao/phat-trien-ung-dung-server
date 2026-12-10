@@ -1,4 +1,4 @@
-import { EVENT_PAGE_SIZE, type CheckInScanResponse, type CheckoutInput, type EventItem, type ManagedEvent, type PurchasedTicket, type Reservation, type StaffEvent } from "./types";
+import { EVENT_PAGE_SIZE, type CheckInScanResponse, type CheckoutInput, type CheckoutResponse, type CreateMoMoPaymentResponse, type CreateVnPayPaymentResponse, type EventItem, type ManagedEvent, type OrderPaymentDetail, type PurchasedTicket, type Reservation, type StaffEvent } from "./types";
 
 const events: EventItem[] = [
   {
@@ -329,6 +329,21 @@ events.push(...additionalEvents);
 
 const reservationKey = "ticketing.demo.reservation";
 const ticketsKey = "ticketing.demo.tickets";
+const demoOrderKey = "ticketing.demo.order";
+
+interface DemoOrderRecord {
+  orderId: string;
+  orderCode: string;
+  reservationId: string;
+  eventId: string;
+  customerName: string;
+  customerEmail: string;
+  totalAmount: number;
+  currency: string;
+  status: string;
+  expiresAt: number;
+  items: Array<{ ticketTypeId: string; ticketTypeName: string; unitPrice: number; quantity: number }>;
+}
 const countKey = "ticketing.demo.checkinCount";
 const managedEventsKey = "ticketing.platform.managedEvents";
 
@@ -390,7 +405,7 @@ export const demoApi = {
     localStorage.setItem(reservationKey, JSON.stringify(reservation));
     return reservation;
   },
-  async checkout(input: CheckoutInput) {
+  async checkout(input: CheckoutInput): Promise<CheckoutResponse> {
     const reservation = JSON.parse(localStorage.getItem(reservationKey) ?? "null") as Reservation | null;
     if (!reservation || reservation.id !== input.reservationId || reservation.expiresAt <= Date.now()) {
       throw new Error("Thời gian giữ vé đã hết. Vui lòng chọn vé lại.");
@@ -398,8 +413,10 @@ export const demoApi = {
     const event = await this.event(reservation.eventId);
     const tier = event.tiers.find((item) => item.id === reservation.tierId)!;
     const existing = JSON.parse(localStorage.getItem(ticketsKey) ?? "[]") as PurchasedTicket[];
+    const orderId = crypto.randomUUID();
     const newTickets = Array.from({ length: reservation.quantity }, () => ({
       id: crypto.randomUUID(),
+      orderId,
       eventId: event.id,
       eventTitle: event.title,
       image: event.image,
@@ -412,7 +429,98 @@ export const demoApi = {
     }));
     localStorage.setItem(ticketsKey, JSON.stringify([...existing, ...newTickets]));
     localStorage.removeItem(reservationKey);
-    return { paymentUrl: `/payment/return?status=success&order=${newTickets[0].id}` };
+    const totalAmount = tier.price * reservation.quantity;
+    const demoOrder: DemoOrderRecord = {
+      orderId,
+      orderCode: `ORD-${orderId.slice(0, 8).toUpperCase()}`,
+      reservationId: reservation.id,
+      eventId: event.id,
+      customerName: "",
+      customerEmail: "",
+      totalAmount,
+      currency: "VND",
+      status: "Pending",
+      expiresAt: Date.now() + 10 * 60_000,
+      items: [{ ticketTypeId: tier.id, ticketTypeName: tier.name, unitPrice: tier.price, quantity: reservation.quantity }],
+    };
+    const persistedDemoOrder: DemoOrderRecord = {
+      ...demoOrder,
+      customerName: "",
+      customerEmail: "",
+    };
+    localStorage.setItem(demoOrderKey, JSON.stringify(persistedDemoOrder));
+    return {
+      orderId,
+      orderCode: demoOrder.orderCode,
+      reservationId: reservation.id,
+      totalAmount,
+      status: "Pending",
+      paymentUrl: `/checkout/payment?orderId=${orderId}`,
+    };
+  },
+  async orderDetail(orderId: string): Promise<OrderPaymentDetail> {
+    await delay(100);
+    const order = JSON.parse(localStorage.getItem(demoOrderKey) ?? "null") as DemoOrderRecord | null;
+    if (!order || order.orderId !== orderId) {
+      throw new Error("Không tìm thấy đơn hàng.");
+    }
+    const event = await this.event(order.eventId);
+    return {
+      orderId: order.orderId,
+      orderCode: order.orderCode,
+      eventId: order.eventId,
+      eventTitle: event.title,
+      customerName: order.customerName || "Khách hàng",
+      customerEmail: order.customerEmail || "",
+      reservationId: order.reservationId,
+      totalAmount: order.totalAmount,
+      currency: order.currency,
+      status: order.status,
+      expiresAt: order.status === "Pending" ? new Date(order.expiresAt).toISOString() : null,
+      items: order.items,
+    };
+  },
+  async cancelOrder(orderId: string): Promise<{ orderId: string; status: string; redirectUrl: string }> {
+    await delay(100);
+    const order = JSON.parse(localStorage.getItem(demoOrderKey) ?? "null") as DemoOrderRecord | null;
+    if (!order || order.orderId !== orderId) {
+      throw new Error("Không tìm thấy đơn hàng.");
+    }
+    order.status = "Cancelled";
+    localStorage.setItem(demoOrderKey, JSON.stringify(order));
+    return {
+      orderId: order.orderId,
+      status: order.status,
+      redirectUrl: `/payment/return?status=failed&order=${order.orderId}`,
+    };
+  },
+  async createVnPayPayment(orderId: string, _bankCode?: string): Promise<CreateVnPayPaymentResponse> {
+    await delay(100);
+    const order = JSON.parse(localStorage.getItem(demoOrderKey) ?? "null") as DemoOrderRecord | null;
+    if (!order || order.orderId !== orderId || order.status !== "Pending" || order.expiresAt <= Date.now()) {
+      throw new Error("Đơn hàng không còn ở trạng thái chờ thanh toán.");
+    }
+    order.status = "Paid";
+    localStorage.setItem(demoOrderKey, JSON.stringify(order));
+    return { paymentUrl: `/payment/return?status=success&order=${orderId}` };
+  },
+  async createMoMoPayment(orderId: string): Promise<CreateMoMoPaymentResponse> {
+    await delay(100);
+    const order = JSON.parse(localStorage.getItem(demoOrderKey) ?? "null") as DemoOrderRecord | null;
+    if (!order || order.orderId !== orderId || order.status !== "Pending" || order.expiresAt <= Date.now()) {
+      throw new Error("Đơn hàng không còn ở trạng thái chờ thanh toán.");
+    }
+    order.status = "Paid";
+    localStorage.setItem(demoOrderKey, JSON.stringify(order));
+    // Demo: fields rỗng để PaymentPage biết không cần POST form thật về MoMo
+    return {
+      payUrl: `/payment/return?status=success&order=${orderId}`,
+      orderId,
+      requestId: crypto.randomUUID().replace(/-/g, ""),
+      amount: order.totalAmount,
+      signature: "demo",
+      fields: {},
+    };
   },
   async tickets() {
     await delay(100);

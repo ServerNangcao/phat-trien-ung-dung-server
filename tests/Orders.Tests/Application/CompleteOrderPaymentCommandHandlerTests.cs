@@ -119,6 +119,8 @@ public class CompleteOrderPaymentCommandHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Status.Should().Be("Cancelled");
+        var fresh = await db.Orders.FirstAsync(o => o.Id == order.Id);
+        fresh.Status.Should().Be(OrderStatus.Cancelled);
     }
 
     [Fact]
