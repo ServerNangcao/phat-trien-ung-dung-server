@@ -15,6 +15,7 @@ internal sealed class PaymentOptions
 
     public VnPayOptions VnPay { get; set; } = new();
     public MoMoOptions MoMo { get; set; } = new();
+    public WebhookRetentionOptions WebhookRetention { get; set; } = new();
 }
 
 internal sealed class VnPayOptions
@@ -54,4 +55,27 @@ internal sealed class MoMoOptions
 
     /// <summary>URL redirect sau khi khách hàng thanh toán xong trên MoMo app.</summary>
     public string NotifyUrl { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// Cấu hình chính sách lưu giữ và dọn dẹp PaymentWebhookLog.
+/// </summary>
+internal sealed class WebhookRetentionOptions
+{
+    /// <summary>
+    /// Số ngày lưu giữ log webhook (mặc định 90 ngày).
+    /// Thiết lập 0 để tắt worker dọn dẹp.
+    /// </summary>
+    public int RetentionDays { get; set; } = 90;
+
+    /// <summary>
+    /// Kích thước batch xóa mỗi lần (mặc định 1000).
+    /// Giảm giá trị nếu ExecuteDeleteAsync khóa bảng quá lâu.
+    /// </summary>
+    public int BatchSize { get; set; } = 1000;
+
+    /// <summary>
+    /// Khoảng thời gian chạy worker (mặc định 24 giờ).
+    /// </summary>
+    public TimeSpan RunInterval { get; set; } = TimeSpan.FromHours(24);
 }

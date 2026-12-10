@@ -72,7 +72,7 @@ internal sealed class VnPayPaymentService
         parameters["vnp_SecureHash"] = secureHash;
         parameters["vnp_SecureHashType"] = "SHA512";
 
-        var query = string.Join("&", parameters.Select(kv => $"{kv.Key}={EncodeVnpayValue(kv.Value)}"));
+        var query = string.Join("&", parameters.Select(kv => kv.Key + "=" + EncodeVnpayValue(kv.Value)));
         return $"{_options.CreateUrl}?{query}";
     }
 
@@ -123,12 +123,12 @@ internal sealed class VnPayPaymentService
         return rawAmount / 100m;
     }
 
-    private static string BuildRawData(IDictionary<string, string> parameters)
+    internal static string BuildRawData(IDictionary<string, string> parameters)
     {
-        return string.Join("&", parameters.Select(kv => $"{kv.Key}={kv.Value}"));
+        return string.Join("&", parameters.Select(kv => kv.Key + "=" + kv.Value));
     }
 
-    private static string HmacSha512(string key, string data)
+    internal static string HmacSha512(string key, string data)
     {
         using var hmac = new HMACSHA512(Encoding.UTF8.GetBytes(key));
         var hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(data));
@@ -157,5 +157,38 @@ internal sealed class VnPayPaymentService
        }
 
         return encoded.ToString();
+    }
+}
+
+// Test helpers (internal for Unit.Tests via InternalsVisibleTo)
+internal static class VnPayTestHelpers
+{
+    /// <summary>
+    /// Builds raw data for signing exactly like VerifyIpnSignature does:
+    /// - Excludes vnp_SecureHash key
+    /// - Excludes empty/whitespace values
+    /// - Sorts keys alphabetically (using default SortedDictionary comparer)
+    /// - Does NOT URL-encode values (the service builds raw data without encoding)
+    /// </summary>
+    public static string BuildRawDataForTest(IDictionary<string, string> parameters)
+    {
+        var dataToSign = new SortedDictionary<string, string>();
+        foreach (var kv in parameters)
+        {
+            if (string.Equals(kv.Key, "vnp_SecureHash", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (string.IsNullOrWhiteSpace(kv.Value))
+                continue;
+            dataToSign[kv.Key] = kv.Value;
+        }
+        // Replicate BuildRawData logic: join key=value with &
+        return string.Join("&", dataToSign.Select(kv => kv.Key + "=" + kv.Value));
+    }
+
+    public static string HmacSha512ForTest(string key, string data)
+    {
+        using var hmac = new System.Security.Cryptography.HMACSHA512(System.Text.Encoding.UTF8.GetBytes(key));
+        var hash = hmac.ComputeHash(System.Text.Encoding.UTF8.GetBytes(data));
+        return System.Convert.ToHexString(hash).ToLowerInvariant();
     }
 }

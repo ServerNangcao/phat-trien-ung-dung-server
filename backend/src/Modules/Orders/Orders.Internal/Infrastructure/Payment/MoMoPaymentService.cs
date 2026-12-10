@@ -183,12 +183,19 @@ internal sealed class MoMoPaymentService
     /// <summary>
     /// MoMo v2 dùng HMAC-SHA512 cho cả chữ ký create request lẫn IPN.
     /// </summary>
-    private static string HmacSha512(string key, string data)
+    internal static string HmacSha512(string key, string data)
     {
         using var hmac = new HMACSHA512(Encoding.UTF8.GetBytes(key));
         var hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(data));
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
+}
+
+// Test helpers (internal for Unit.Tests via InternalsVisibleTo)
+internal static class MoMoTestHelpers
+{
+    public static string HmacSha512ForTest(string key, string data) => MoMoPaymentService.HmacSha512(key, data);
+    public static IReadOnlyDictionary<string, string> ParseIpnJsonForTest(string body) => MoMoPaymentService.ParseIpnJson(body);
 }
 
 /// <summary>

@@ -15,13 +15,20 @@ internal sealed class PaymentWebhookLog : BaseEntity<Guid>
     public bool SignatureValid { get; private set; }
     public DateTime ReceivedAt { get; private set; }
 
+    /// <summary>
+    /// Khóa idempotency để phát hiện webhook trùng lặp (provider:txnRef:hashPrefix).
+    /// Unique index ở DB đảm bảo không insert trùng.
+    /// </summary>
+    public string IdempotencyKey { get; private set; } = string.Empty;
+
     private PaymentWebhookLog() { }
 
     public static PaymentWebhookLog Create(
         string provider,
         string txnRef,
         string payload,
-        bool signatureValid) => new()
+        bool signatureValid,
+        string idempotencyKey) => new()
     {
         Id = Guid.CreateVersion7(),
         Provider = provider,
@@ -29,7 +36,7 @@ internal sealed class PaymentWebhookLog : BaseEntity<Guid>
         Payload = payload,
         SignatureValid = signatureValid,
         ReceivedAt = DateTime.UtcNow,
-        CreatedAt = DateTime.UtcNow
+        CreatedAt = DateTime.UtcNow,
+        IdempotencyKey = idempotencyKey
     };
 }
-

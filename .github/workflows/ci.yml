@@ -56,6 +56,9 @@ jobs:
       - name: Run Integration Tests
         run: dotnet test tests/Integration.Tests/Integration.Tests.csproj --no-build -c Release --verbosity normal
 
+      - name: Run Unit Tests
+        run: dotnet test tests/Unit.Tests/Unit.Tests.csproj --no-build -c Release --verbosity normal
+
   docker-build:
     name: Docker Build & Startup Check
     runs-on: ubuntu-latest
