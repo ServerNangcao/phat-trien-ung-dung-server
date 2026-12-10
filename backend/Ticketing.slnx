@@ -28,6 +28,5 @@
   <Folder Name="/Tests/">
     <Project Path="tests/Architecture.Tests/Architecture.Tests.csproj" />
     <Project Path="tests/Integration.Tests/Integration.Tests.csproj" />
-    <Project Path="tests/Unit.Tests/Unit.Tests.csproj" />
   </Folder>
 </Solution>

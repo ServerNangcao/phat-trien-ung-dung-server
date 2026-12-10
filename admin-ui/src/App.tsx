@@ -2,15 +2,13 @@ import { useState } from "react";
 import OrdersPage from "./pages/OrdersPage";
 import AttendeesPage from "./pages/AttendeesPage";
 import RefundsPage from "./pages/RefundsPage";
-import WebhookLogsPage from "./pages/WebhookLogsPage";
 
-type Tab = "orders" | "attendees" | "refunds" | "webhooks";
+type Tab = "orders" | "attendees" | "refunds";
 
 const tabs: Array<{ id: Tab; label: string }> = [
   { id: "orders", label: "Orders" },
   { id: "attendees", label: "Attendees" },
   { id: "refunds", label: "Refunds" },
-  { id: "webhooks", label: "Webhooks" },
 ];
 
 export default function App() {
@@ -31,7 +29,6 @@ export default function App() {
       {tab === "orders" && <OrdersPage />}
       {tab === "attendees" && <AttendeesPage />}
       {tab === "refunds" && <RefundsPage />}
-      {tab === "webhooks" && <WebhookLogsPage />}
       <footer className="hint">
         Talks to Orders.Api (VITE_ORDERS_API, default http://localhost:5001). JWT policies
         are enforced by TV1's host middleware in production.
