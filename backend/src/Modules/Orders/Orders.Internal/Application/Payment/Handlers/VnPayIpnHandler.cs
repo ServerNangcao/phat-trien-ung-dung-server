@@ -38,16 +38,53 @@ internal sealed class VnPayIpnHandler
     {
         var paramsDict = command.Parameters.ToDictionary(kv => kv.Key, kv => kv.Value);
         var isValid = _vnpay.VerifyIpnSignature(paramsDict, command.SecureHash);
+        var payload = JsonSerializer.Serialize(paramsDict);
 
-        // Log webhook with actual signature validation result
-        var webhookLog = PaymentWebhookLog.Create(
-            "VNPAY",
-            command.TxnRef,
-            JsonSerializer.Serialize(paramsDict),
-            isValid,
-            command.IdempotencyKey);
-        _db.PaymentWebhookLogs.Add(webhookLog);
-        await _db.SaveChangesAsync(ct); // Persist log first (audit trail)
+        var existingWebhook = await _db.PaymentWebhookLogs
+            .AsNoTracking()
+            .FirstOrDefaultAsync(log => log.IdempotencyKey == command.IdempotencyKey, ct);
+        if (existingWebhook is not null && isValid && existingWebhook.SignatureValid)
+        {
+            return HandleVnPayIpnResult.Duplicate();
+        }
+
+        if (existingWebhook is null)
+        {
+            // Log webhook with actual signature validation result
+            var webhookLog = PaymentWebhookLog.Create(
+                "VNPAY",
+                command.TxnRef,
+                payload,
+                isValid,
+                command.IdempotencyKey);
+            _db.PaymentWebhookLogs.Add(webhookLog);
+            try
+            {
+                await _db.SaveChangesAsync(ct); // Persist log first (audit trail)
+            }
+            catch (DbUpdateException)
+            {
+                existingWebhook = await _db.PaymentWebhookLogs
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(log => log.IdempotencyKey == command.IdempotencyKey, ct);
+                if (existingWebhook is null)
+                {
+                    throw;
+                }
+
+                if (!isValid)
+                {
+                    return HandleVnPayIpnResult.InvalidSignature();
+                }
+
+                if (existingWebhook.SignatureValid)
+                {
+                    return HandleVnPayIpnResult.Duplicate();
+                }
+
+                _db.Entry(webhookLog).State = EntityState.Detached;
+            }
+        }
 
         if (!isValid)
         {

@@ -37,16 +37,51 @@ internal sealed class MoMoIpnHandler
     public async Task<HandleMoMoIpnResult> HandleAsync(HandleMoMoIpnCommand command, CancellationToken ct)
     {
         var isValid = _momo.VerifyIpnSignature(command.Parameters, command.Signature);
+        var existingWebhook = await _db.PaymentWebhookLogs
+            .AsNoTracking()
+            .FirstOrDefaultAsync(log => log.IdempotencyKey == command.IdempotencyKey, ct);
+        if (existingWebhook is not null && isValid && existingWebhook.SignatureValid)
+        {
+            return HandleMoMoIpnResult.Duplicate();
+        }
 
-        // Log webhook with actual signature validation result
-        var webhookLog = PaymentWebhookLog.Create(
-            "MOMO",
-            command.OrderId,
-            command.Body,
-            isValid,
-            command.IdempotencyKey);
-        _db.PaymentWebhookLogs.Add(webhookLog);
-        await _db.SaveChangesAsync(ct); // Persist log first (audit trail)
+        if (existingWebhook is null)
+        {
+            // Log webhook with actual signature validation result
+            var webhookLog = PaymentWebhookLog.Create(
+                "MOMO",
+                command.OrderId,
+                command.Body,
+                isValid,
+                command.IdempotencyKey);
+            _db.PaymentWebhookLogs.Add(webhookLog);
+            try
+            {
+                await _db.SaveChangesAsync(ct); // Persist log first (audit trail)
+            }
+            catch (DbUpdateException)
+            {
+                existingWebhook = await _db.PaymentWebhookLogs
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(log => log.IdempotencyKey == command.IdempotencyKey, ct);
+                if (existingWebhook is null)
+                {
+                    throw;
+                }
+
+                if (!isValid)
+                {
+                    return HandleMoMoIpnResult.InvalidSignature();
+                }
+
+                if (existingWebhook.SignatureValid)
+                {
+                    return HandleMoMoIpnResult.Duplicate();
+                }
+
+                _db.Entry(webhookLog).State = EntityState.Detached;
+            }
+        }
 
         if (!isValid)
         {
