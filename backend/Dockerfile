@@ -31,7 +31,6 @@ COPY backend/src/Modules/Notifications/Notifications.Contracts/Notifications.Con
 COPY backend/src/Modules/Notifications/Notifications.Internal/Notifications.Internal.csproj src/Modules/Notifications/Notifications.Internal/
 COPY backend/tests/Architecture.Tests/Architecture.Tests.csproj tests/Architecture.Tests/
 COPY backend/tests/Integration.Tests/Integration.Tests.csproj tests/Integration.Tests/
-COPY backend/tests/Unit.Tests/Unit.Tests.csproj tests/Unit.Tests/
 
 RUN dotnet restore Ticketing.slnx
 
