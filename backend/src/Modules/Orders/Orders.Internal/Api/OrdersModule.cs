@@ -745,10 +745,10 @@ public static class OrdersModule
         .ProducesProblem(StatusCodes.Status409Conflict);
 
         // VNPay: IPN (Instant Payment Notification) - VNPay gọi về endpoint này
-        paymentsGroup.MapMethods("/vnpay/ipn", new[] { "GET", "POST" }, async (
+        static async Task<IResult> HandleVnPayIpnAsync(
             HttpContext context,
             VnPayIpnHandler handler,
-            CancellationToken ct) =>
+            CancellationToken ct)
         {
             var query = context.Request.Query;
             var paramsDict = query.ToDictionary(k => k.Key, v => v.Value.ToString());
@@ -767,15 +767,29 @@ public static class OrdersModule
 
             var result = await handler.HandleAsync(request, ct);
             return Results.Json(new { RspCode = result.RspCode, Message = result.Message }, statusCode: 200);
-        })
-        .WithName("VnPayIpn")
+        }
+
+        paymentsGroup.MapGet("/vnpay/ipn", HandleVnPayIpnAsync)
+        .WithName("VnPayIpnGet")
         .WithTags("Payments")
         .AllowAnonymous() // VNPay callback không có JWT
         .WithOpenApi(op => new(op)
         {
             Summary = "VNPay IPN callback",
             Description = "Gateway callback. Returns JSON {RspCode, Message}. 00 = success.",
-            OperationId = "VnPayIpn"
+            OperationId = "VnPayIpnGet"
+        })
+        .Produces<IpnResponse>(StatusCodes.Status200OK);
+
+        paymentsGroup.MapPost("/vnpay/ipn", HandleVnPayIpnAsync)
+        .WithName("VnPayIpnPost")
+        .WithTags("Payments")
+        .AllowAnonymous() // VNPay callback không có JWT
+        .WithOpenApi(op => new(op)
+        {
+            Summary = "VNPay IPN callback",
+            Description = "Gateway callback. Returns JSON {RspCode, Message}. 00 = success.",
+            OperationId = "VnPayIpnPost"
         })
         .Produces<IpnResponse>(StatusCodes.Status200OK);
 
