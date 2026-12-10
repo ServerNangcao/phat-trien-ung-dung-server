@@ -15,6 +15,7 @@ test("customer discovers an event, logs in to reserve and pay without re-enterin
   await expect(page).toHaveURL(/\/events\/midnight-jazz$/);
 
   await page.getByRole("button", { name: /Tiếp tục thanh toán/ }).click();
+  await page.getByRole("button", { name: "Thanh toán bằng VNPay" }).click();
   await expect(page.getByRole("heading", { name: /Một trải nghiệm hay/ })).toBeVisible();
   await page.getByRole("link", { name: /Mở vé của tôi/ }).click();
   await expect(page).toHaveURL(/\/my-tickets$/);
@@ -104,6 +105,7 @@ async function buyMidnightJazzTicketAndOpenMyTickets(page: import("@playwright/t
   await page.getByRole("button", { name: "Tiếp tục" }).click();
   await expect(page).toHaveURL(/\/events\/midnight-jazz$/);
   await page.getByRole("button", { name: /Tiếp tục thanh toán/ }).click();
+  await page.getByRole("button", { name: "Thanh toán bằng VNPay" }).click();
   await page.getByRole("link", { name: /Mở vé của tôi/ }).click();
   await expect(page).toHaveURL(/\/my-tickets$/);
   await expect(page.locator(".digital-ticket-qr svg")).toBeVisible();
