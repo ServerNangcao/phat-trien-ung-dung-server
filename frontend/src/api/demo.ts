@@ -443,7 +443,12 @@ export const demoApi = {
       expiresAt: Date.now() + 10 * 60_000,
       items: [{ ticketTypeId: tier.id, ticketTypeName: tier.name, unitPrice: tier.price, quantity: reservation.quantity }],
     };
-    localStorage.setItem(demoOrderKey, JSON.stringify(demoOrder));
+    const persistedDemoOrder: DemoOrderRecord = {
+      ...demoOrder,
+      customerName: "",
+      customerEmail: "",
+    };
+    localStorage.setItem(demoOrderKey, JSON.stringify(persistedDemoOrder));
     return {
       orderId,
       orderCode: demoOrder.orderCode,
