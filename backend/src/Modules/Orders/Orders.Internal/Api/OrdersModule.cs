@@ -3,6 +3,7 @@ using Events.Contracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +21,7 @@ using Orders.Internal.PaymentServices;
 using System.Text.Json;
 using System.IO;
 using Orders.Internal.Application.Payment;
+using System.Threading.RateLimiting;
 
 namespace Orders.Internal.Api;
 
@@ -34,6 +36,13 @@ internal sealed record CreateRefundBody(
     string Reason);
 
 internal sealed record CreateVnPayPaymentInput(Guid OrderId, string? BankCode = null);
+
+/// <summary>
+/// Response DTOs for OpenAPI documentation (Plan 07).
+/// </summary>
+internal sealed record CreateVnPayPaymentResponse(string PaymentUrl);
+internal sealed record CreateMoMoPaymentResponse(string PayUrl, string OrderId, string RequestId, long Amount, string Signature, Dictionary<string, string> Fields);
+internal sealed record IpnResponse(string RspCode, string Message);
 
 /// <summary>
 /// Điểm vào duy nhất (public) của module Orders.
@@ -73,6 +82,25 @@ public static class OrdersModule
         // Centralized Payment State Machine (Plan 03)
         services.AddScoped<PaymentStateMachine>();
 
+        // Rate limiting for admin webhook endpoints (Plan 05)
+        services.AddRateLimiter(options =>
+        {
+            options.AddPolicy("admin-webhooks", httpContext =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? httpContext.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 100,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                        QueueLimit = 10
+                    }));
+        });
+
+        // Payment health check (Plan 09)
+        services.AddHealthChecks()
+            .AddCheck<PaymentHealthCheck>("payments", tags: new[] { "payments", "ready" });
+
         return services;
     }
 
@@ -105,6 +133,85 @@ public static class OrdersModule
             .WithName("CancelPendingOrder")
             .WithTags("Orders")
             .RequireAuthorization();
+
+        // GET /api/orders/customer/{customerId} — Danh sách đơn hàng của khách hàng (có phân trang, lọc, tìm kiếm)
+        group.MapGet("/customer/{customerId:guid}", async (
+            Guid customerId,
+            HttpContext context,
+            OrdersDbContext db,
+            string? status,
+            string? search,
+            int page,
+            int pageSize,
+            CancellationToken ct) =>
+        {
+            if (!TryGetCurrentUserId(context.User, out var currentUserId))
+            {
+                return Results.Unauthorized();
+            }
+
+            // Chỉ cho phép xem đơn hàng của chính mình hoặc Admin
+            if (customerId != currentUserId && !context.User.IsInRole("Admin"))
+            {
+                return Results.Forbid();
+            }
+
+            if (page <= 0) page = 1;
+            if (pageSize <= 0 || pageSize > 100) pageSize = 20;
+
+            IQueryable<Order> ordersQuery = db.Orders
+                .AsNoTracking()
+                .Where(o => o.CustomerId == customerId)
+                .Include(o => o.Items);
+
+            if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status, "ALL", StringComparison.OrdinalIgnoreCase))
+            {
+                ordersQuery = ordersQuery.Where(o => o.Status == status);
+            }
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var escapedSearch = search.Trim()
+                    .Replace(@"\\", @"\\\\", StringComparison.Ordinal)
+                    .Replace("%", @"\\%", StringComparison.Ordinal)
+                    .Replace("_", @"\\_", StringComparison.Ordinal);
+                ordersQuery = ordersQuery.Where(o =>
+                    EF.Functions.ILike(o.CustomerName, $"%{escapedSearch}%") ||
+                    EF.Functions.ILike(o.CustomerEmail, $"%{escapedSearch}%"));
+            }
+
+            var totalCount = await ordersQuery.CountAsync(ct);
+            var totalPages = (int)Math.Ceiling((double)totalCount / pageSize);
+
+            var orders = await ordersQuery
+                .OrderByDescending(o => o.CreatedAt)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToListAsync(ct);
+
+            var items = orders.Select(o => new
+            {
+                o.Id,
+                o.ReservationId,
+                o.TotalAmount,
+                o.Status,
+                o.CreatedAt,
+                o.CustomerName,
+                o.CustomerEmail
+            });
+
+            return Results.Ok(new
+            {
+                items,
+                totalCount,
+                page,
+                pageSize,
+                totalPages
+            });
+        })
+        .WithName("GetCustomerOrders")
+        .WithTags("Orders")
+        .RequireAuthorization();
 
         // GET /api/orders/organizer — Danh sách đơn hàng & trạng thái check-in thuộc các sự kiện của Organizer (FR-22)
         group.MapGet("/organizer", async (
@@ -624,7 +731,18 @@ public static class OrdersModule
         .WithName("CreateVnPayPayment")
         .WithTags("Payments")
         .RequireAuthorization()
-        .RequireRateLimiting("orders-checkout");
+        .RequireRateLimiting("orders-checkout")
+        .WithOpenApi(op => new(op)
+        {
+            Summary = "Create VNPay payment URL",
+            Description = "Returns signed sandbox/live VNPay payment URL. Optional bankCode maps to vnp_BankCode.",
+            OperationId = "CreateVnPayPayment"
+        })
+        .Produces<CreateVnPayPaymentResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status403Forbidden)
+        .ProducesProblem(StatusCodes.Status409Conflict);
 
         // VNPay: IPN (Instant Payment Notification) - VNPay gọi về endpoint này
         paymentsGroup.MapPost("/vnpay/ipn", async (
@@ -652,7 +770,14 @@ public static class OrdersModule
         })
         .WithName("VnPayIpn")
         .WithTags("Payments")
-        .AllowAnonymous(); // VNPay callback không có JWT
+        .AllowAnonymous() // VNPay callback không có JWT
+        .WithOpenApi(op => new(op)
+        {
+            Summary = "VNPay IPN callback",
+            Description = "Gateway callback. Returns JSON {RspCode, Message}. 00 = success.",
+            OperationId = "VnPayIpn"
+        })
+        .Produces<IpnResponse>(StatusCodes.Status200OK);
 
         //
         // VNPay: Return URL (browser redirect sau khi khách thanh toán xong)
@@ -676,7 +801,13 @@ public static class OrdersModule
         })
         .WithName("VnPayReturn")
         .WithTags("Payments")
-        .AllowAnonymous();
+        .AllowAnonymous()
+        .WithOpenApi(op => new(op)
+        {
+            Summary = "VNPay return URL",
+            Description = "Browser redirect after customer completes payment.",
+            OperationId = "VnPayReturn"
+        });
 
         //         // MoMo: Tạo yêu cầu thanh toán
         paymentsGroup.MapPost("/momo/create", async (
@@ -722,7 +853,19 @@ public static class OrdersModule
         .WithName("CreateMoMoPayment")
         .WithTags("Payments")
         .RequireAuthorization()
-        .RequireRateLimiting("orders-checkout");
+        .RequireRateLimiting("orders-checkout")
+        .WithOpenApi(op => new(op)
+        {
+            Summary = "Create MoMo payment request",
+            Description = "Returns form fields to POST to MoMo gateway (v2).",
+            OperationId = "CreateMoMoPayment"
+        })
+        .Produces<CreateMoMoPaymentResponse>(StatusCodes.Status200OK)
+        .ProducesProblem(StatusCodes.Status400BadRequest)
+        .ProducesProblem(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status403Forbidden)
+        .ProducesProblem(StatusCodes.Status409Conflict)
+        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         // MoMo: IPN (Instant Payment Notification)
         paymentsGroup.MapPost("/momo/ipn", async (
@@ -760,7 +903,14 @@ public static class OrdersModule
         })
         .WithName("MoMoIpn")
         .WithTags("Payments")
-        .AllowAnonymous();
+        .AllowAnonymous()
+        .WithOpenApi(op => new(op)
+        {
+            Summary = "MoMo IPN callback",
+            Description = "Gateway callback. Returns JSON {resultCode, message}.",
+            OperationId = "MoMoIpn"
+        })
+        .Produces<object>(StatusCodes.Status200OK);
 
         //
 
@@ -804,15 +954,30 @@ public static class OrdersModule
                     w.TxnRef,
                     w.SignatureValid,
                     w.ReceivedAt,
+                    w.Payload,
                     payloadLength = w.Payload.Length
                 })
                 .ToListAsync(ct);
 
-            return Results.Ok(logs);
+            return Results.Ok(new
+            {
+                items = logs.Select(w => new
+                {
+                    w.Id,
+                    w.Provider,
+                    w.TxnRef,
+                    w.SignatureValid,
+                    w.ReceivedAt,
+                    payloadLength = w.Payload.Length
+                }),
+                nextCursor = (string?)null,
+                hasMore = false
+            });
         })
         .WithName("ListPaymentWebhookLogs")
         .WithTags("Admin")
-        .RequireAuthorization(p => p.RequireRole("Admin"));
+        .RequireAuthorization(p => p.RequireRole("Admin"))
+        .RequireRateLimiting("admin-webhooks");
 
         paymentsGroup.MapGet("/admin/webhooks/{id:guid}", async (
             Guid id,
@@ -835,7 +1000,14 @@ public static class OrdersModule
         })
         .WithName("GetPaymentWebhookLog")
         .WithTags("Admin")
-        .RequireAuthorization(p => p.RequireRole("Admin"));
+        .RequireAuthorization(p => p.RequireRole("Admin"))
+        .RequireRateLimiting("admin-webhooks")
+        .WithOpenApi(op => new(op)
+        {
+            Summary = "Get webhook log detail",
+            Description = "Get details of a specific payment webhook log entry.",
+            OperationId = "GetPaymentWebhookLog"
+        });
 
         return app;
     }

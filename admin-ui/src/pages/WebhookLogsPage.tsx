@@ -7,8 +7,11 @@ const LIMIT = 100;
 export default function WebhookLogsPage() {
   const [provider, setProvider] = useState<string>("");
   const [logs, setLogs] = useState<WebhookLogSummary[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const [expanded, setExpanded] = useState<string | null>(null);
   const [detail, setDetail] = useState<WebhookLogDetail | null>(null);
@@ -21,13 +24,42 @@ export default function WebhookLogsPage() {
     setDetail(null);
     setDetailError(null);
     try {
-      setLogs(await webhooksApi.list({ provider: provider || undefined, limit: LIMIT }));
+      const page = await webhooksApi.list({ provider: provider || undefined, limit: LIMIT });
+      setLogs(page.items);
+      setNextCursor(page.nextCursor);
+      setHasMore(page.hasMore);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      setLogs([]);
+      setNextCursor(null);
+      setHasMore(false);
     } finally {
       setLoading(false);
     }
   }, [provider]);
+
+  const loadMore = useCallback(async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const page = await webhooksApi.list({
+        provider: provider || undefined,
+        limit: LIMIT,
+        cursor: nextCursor,
+      });
+      setLogs((prev) => {
+        const seen = new Set(prev.map((w) => w.id));
+        return [...prev, ...page.items.filter((w) => !seen.has(w.id))];
+      });
+      setNextCursor(page.nextCursor);
+      setHasMore(page.hasMore);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [nextCursor, provider, loadingMore]);
 
   useEffect(() => {
     void load();
@@ -128,7 +160,7 @@ export default function WebhookLogsPage() {
               </tr>
               {expanded === w.id && (
                 <tr key={`${w.id}-payload`}>
-                  <td colSpan={5}>
+                  <td colSpan={6}>
                     {detailError ? (
                       <p className="error">{detailError}</p>
                     ) : detail ? (
@@ -148,6 +180,14 @@ export default function WebhookLogsPage() {
           )}
         </tbody>
       </table>
+
+      {hasMore && (
+        <div className="row">
+          <button className="ghost" onClick={() => void loadMore()} disabled={loadingMore}>
+            {loadingMore ? "Loading…" : "Load more"}
+          </button>
+        </div>
+      )}
     </section>
   );
 }

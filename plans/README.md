@@ -8,8 +8,8 @@ Generated against commit `6c306f3` (tv2/orders-notifications-integration).
 | 02 | Add Idempotency Keys to MoMo IPN Endpoint | Correctness | High | S | Low | — | ✅ Done |
 | 03 | Centralize Payment State Machine Logic | Architecture | High | M | Medium | 01 | ✅ Done |
 | 04 | Add Unit Tests for VnPay/MoMo Signature Verification | Tests | High | S | Low | — | ✅ Done |
-| 05 | Add Rate Limiting to Admin Webhook Endpoints | Security | Medium | S | Low | — | 📋 Ready |
-| 06 | Add Pagination + Cursor to Webhook List API | Performance | Medium | S | Low | — | 📋 Ready |
+| 05 | Add Rate Limiting to Admin Webhook Endpoints | Security | Medium | S | Low | — | ✅ Done |
+| 06 | Add Pagination + Cursor to Webhook List API | Performance | Medium | S | Low | — | ✅ Done |
 | 07 | Add OpenAPI/Swagger Docs for Payment Endpoints | DX | Medium | S | Low | — | 📋 Ready |
 | 08 | Add Inbox Pattern to Orders for Duplicate IPN Safety | Architecture | High | L | Medium | — | 📋 Ready |
 | 09 | Add Health Check Endpoint for Payment Module | Observability | Medium | S | Low | — | 📋 Ready |
