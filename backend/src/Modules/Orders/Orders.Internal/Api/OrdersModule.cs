@@ -745,7 +745,7 @@ public static class OrdersModule
         .ProducesProblem(StatusCodes.Status409Conflict);
 
         // VNPay: IPN (Instant Payment Notification) - VNPay gọi về endpoint này
-        paymentsGroup.MapPost("/vnpay/ipn", async (
+        paymentsGroup.MapMethods("/vnpay/ipn", new[] { "GET", "POST" }, async (
             HttpContext context,
             VnPayIpnHandler handler,
             CancellationToken ct) =>
@@ -796,7 +796,7 @@ public static class OrdersModule
            var txnRef = paramsDict.GetValueOrDefault("vnp_TxnRef", "");
 
             var statusText = (isValid && responseCode == "00") ? "success" : "failed";
-            var redirectUrl = $"/payment/return?status={statusText}&order={txnRef}";
+            var redirectUrl = "https://sukienbanve.id.vn" + "/payment/return?status=" + statusText + "&order=" + Uri.EscapeDataString(txnRef);
             return Results.Redirect(redirectUrl);
         })
         .WithName("VnPayReturn")
