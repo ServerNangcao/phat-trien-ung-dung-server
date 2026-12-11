@@ -25,15 +25,6 @@ internal sealed record CreateRefundBody(
     Guid OrderId,
     string Reason);
 
-internal sealed record CreateVnPayPaymentInput(Guid OrderId, string? BankCode = null);
-
-/// <summary>
-/// Response DTOs for OpenAPI documentation (Plan 07).
-/// </summary>
-internal sealed record CreateVnPayPaymentResponse(string PaymentUrl);
-internal sealed record CreateMoMoPaymentResponse(string PayUrl, string OrderId, string RequestId, long Amount, string Signature, Dictionary<string, string> Fields);
-internal sealed record IpnResponse(string RspCode, string Message);
-
 /// <summary>
 /// Điểm vào duy nhất (public) của module Orders.
 /// Đăng ký DI và map endpoints.
@@ -53,6 +44,7 @@ public static class OrdersModule
 
         services.AddScoped<IOrdersModuleApi, OrdersModuleApi>();
         services.AddHostedService<OrderExpiryWorker>();
+
         return services;
     }
 
@@ -85,85 +77,6 @@ public static class OrdersModule
             .WithName("CancelPendingOrder")
             .WithTags("Orders")
             .RequireAuthorization();
-
-        // GET /api/orders/customer/{customerId} — Danh sách đơn hàng của khách hàng (có phân trang, lọc, tìm kiếm)
-        group.MapGet("/customer/{customerId:guid}", async (
-            Guid customerId,
-            HttpContext context,
-            OrdersDbContext db,
-            string? status,
-            string? search,
-            int page,
-            int pageSize,
-            CancellationToken ct) =>
-        {
-            if (!TryGetCurrentUserId(context.User, out var currentUserId))
-            {
-                return Results.Unauthorized();
-            }
-
-            // Chỉ cho phép xem đơn hàng của chính mình hoặc Admin
-            if (customerId != currentUserId && !context.User.IsInRole("Admin"))
-            {
-                return Results.Forbid();
-            }
-
-            if (page <= 0) page = 1;
-            if (pageSize <= 0 || pageSize > 100) pageSize = 20;
-
-            IQueryable<Order> ordersQuery = db.Orders
-                .AsNoTracking()
-                .Where(o => o.CustomerId == customerId)
-                .Include(o => o.Items);
-
-            if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status, "ALL", StringComparison.OrdinalIgnoreCase))
-            {
-                ordersQuery = ordersQuery.Where(o => o.Status == status);
-            }
-
-            if (!string.IsNullOrWhiteSpace(search))
-            {
-                var escapedSearch = search.Trim()
-                    .Replace(@"\\", @"\\\\", StringComparison.Ordinal)
-                    .Replace("%", @"\\%", StringComparison.Ordinal)
-                    .Replace("_", @"\\_", StringComparison.Ordinal);
-                ordersQuery = ordersQuery.Where(o =>
-                    EF.Functions.ILike(o.CustomerName, $"%{escapedSearch}%") ||
-                    EF.Functions.ILike(o.CustomerEmail, $"%{escapedSearch}%"));
-            }
-
-            var totalCount = await ordersQuery.CountAsync(ct);
-            var totalPages = (int)Math.Ceiling((double)totalCount / pageSize);
-
-            var orders = await ordersQuery
-                .OrderByDescending(o => o.CreatedAt)
-                .Skip((page - 1) * pageSize)
-                .Take(pageSize)
-                .ToListAsync(ct);
-
-            var items = orders.Select(o => new
-            {
-                o.Id,
-                o.ReservationId,
-                o.TotalAmount,
-                o.Status,
-                o.CreatedAt,
-                o.CustomerName,
-                o.CustomerEmail
-            });
-
-            return Results.Ok(new
-            {
-                items,
-                totalCount,
-                page,
-                pageSize,
-                totalPages
-            });
-        })
-        .WithName("GetCustomerOrders")
-        .WithTags("Orders")
-        .RequireAuthorization();
 
         // GET /api/orders/organizer — Danh sách đơn hàng & trạng thái check-in thuộc các sự kiện của Organizer (FR-22)
         group.MapGet("/organizer", async (
@@ -641,6 +554,7 @@ public static class OrdersModule
         .WithName("RejectRefundRequest")
         .WithTags("Refunds")
         .RequireAuthorization(p => p.RequireRole("Admin"));
+
         return app;
     }
 
@@ -675,7 +589,7 @@ public static class OrdersModule
             {
                 var existingPaymentUrl = existingOrder.Status == OrderStatus.Paid
                     ? $"/payment/return?status=success&order={existingOrder.Id}"
-                    : $"/checkout/payment?orderId={existingOrder.Id}";
+                    : $"/checkout/mock-pay?orderId={existingOrder.Id}";
 
                 return Results.Ok(new
                 {
@@ -753,7 +667,7 @@ public static class OrdersModule
             reservationId = order.ReservationId,
             totalAmount = order.TotalAmount,
             status = order.Status,
-            paymentUrl = $"/checkout/payment?orderId={order.Id}"
+            paymentUrl = $"/checkout/mock-pay?orderId={order.Id}"
         });
     }
 

@@ -71,17 +71,6 @@ services:
       Ticketing__QrKey: ${TICKETING_QR_KEY}
       PasswordReset__HmacSecret: ${PASSWORD_RESET_HMAC_SECRET}
       Payment__Mode: ${PAYMENT_MODE:-Simulated}
-      Payment__VnPay__TmnCode: ${VNPAY_TMN_CODE:-}
-      Payment__VnPay__HashSecret: ${VNPAY_HASH_SECRET:-}
-      Payment__VnPay__CreateUrl: ${VNPAY_CREATE_URL:-}
-      Payment__VnPay__ReturnUrl: ${VNPAY_RETURN_URL:-}
-      Payment__VnPay__IpvUrl: ${VNPAY_IPV_URL:-}
-      Payment__MoMo__PartnerCode: ${MOMO_PARTNER_CODE:-}
-      Payment__MoMo__AccessKey: ${MOMO_ACCESS_KEY:-}
-      Payment__MoMo__SecretKey: ${MOMO_SECRET_KEY:-}
-      Payment__MoMo__CreateUrl: ${MOMO_CREATE_URL:-}
-      Payment__MoMo__ReturnUrl: ${MOMO_RETURN_URL:-}
-      Payment__MoMo__NotifyUrl: ${MOMO_NOTIFY_URL:-}
       # Cloudflare R2 S3 Object Storage
       S3__ServiceUrl: ${S3_SERVICE_URL}
       S3__AccessKey: ${S3_ACCESS_KEY}
