@@ -4,12 +4,11 @@ using Ticketing.Infrastructure.Core.Outbox;
 namespace Ticketing.Modules.Orders.Api.OutboxDelivery;
 
 /// <summary>
-/// Module-local delivery worker: polls the orders outbox_messages table and POSTs each integration
+/// Module-local delivery worker: polls orders.outbox_messages and POSTs each integration
 /// event to its configured subscriber endpoints. In production, TV1's central worker
 /// (FOR UPDATE SKIP LOCKED claim) replaces this service — enable only one of them.
 /// Failed messages back off (10s per retry count) and dead-letter after 5 attempts;
-/// rows are never drained silently, so a missing subscriber configuration is visible as an
-/// undelivered row (and alert via logs).
+/// rows are never drained silently, so a missing subscriber configuration is visible.
 /// </summary>
 public sealed class OutboxDeliveryService : BackgroundService
 {
@@ -70,8 +69,7 @@ public sealed class OutboxDeliveryService : BackgroundService
             if (subscribers.Length == 0)
             {
                 // Never drain silently: an unconfigured subscriber must stay visible as an
-                // undelivered row (and alert via logs) rather than be marked processed. The
-                // _warnedMissingSubscribers set avoids flooding the logs on restart.
+                // undelivered row (and alert via logs) rather than be marked processed.
                 if (_warnedMissingSubscribers.Add(message.Type))
                 {
                     _logger.LogWarning(
@@ -83,7 +81,6 @@ public sealed class OutboxDeliveryService : BackgroundService
             }
 
             // Fan out to every subscriber; the row is processed only when all of them accept.
-            // If any subscriber fails, the message is marked failed and will be retried.
             var failures = new List<string>();
             foreach (var url in subscribers)
             {
@@ -113,8 +110,5 @@ public sealed class OutboxDeliveryService : BackgroundService
         }
     }
 
-    /// <summary>
-    /// Extracts the short type name from a full type name (e.g. 'MyEvent, MyAssembly' → 'MyEvent').
-    /// </summary>
     private static string ShortName(string fullTypeName) => fullTypeName[(fullTypeName.LastIndexOf('.') + 1)..];
 }
