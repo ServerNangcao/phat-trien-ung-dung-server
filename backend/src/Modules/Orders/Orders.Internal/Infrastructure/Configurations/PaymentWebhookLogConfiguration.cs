@@ -30,18 +30,8 @@ internal sealed class PaymentWebhookLogConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.ReceivedAt)
             .IsRequired();
 
-        builder.Property(x => x.IdempotencyKey)
-            .IsRequired()
-            .HasMaxLength(500);
-
         builder.HasIndex(x => new { x.Provider, x.TxnRef })
             .HasDatabaseName("ix_webhooklogs_txnref");
-
-        builder.HasIndex(x => x.IdempotencyKey)
-            .IsUnique()
-            .HasDatabaseName("ix_webhooklogs_idempotency_key");
-
-        builder.HasIndex(x => x.ReceivedAt)
-            .HasDatabaseName("ix_webhooklogs_receivedat");
     }
 }
+

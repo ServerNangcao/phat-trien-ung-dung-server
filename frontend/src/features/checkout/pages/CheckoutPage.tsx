@@ -70,9 +70,9 @@ export function CheckoutPage({ user }: { user: UserSession | null }) {
         queryClient.invalidateQueries({ queryKey: ["event", id] }),
       ]);
       if (isDemoMode) {
-        navigate(`/checkout/payment?orderId=${result.orderId}`);
+        navigate(result.paymentUrl);
       } else if (result.paymentUrl.startsWith("/") && !result.paymentUrl.startsWith("//")) {
-        navigate(`/checkout/payment?orderId=${result.orderId}`);
+        navigate(result.paymentUrl);
       } else {
         throw new Error("Đường dẫn thanh toán không hợp lệ.");
       }

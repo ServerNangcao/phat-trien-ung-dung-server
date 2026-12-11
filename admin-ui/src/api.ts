@@ -12,8 +12,6 @@ export interface OrderSummary {
   totalAmount: number;
   status: OrderStatus;
   createdAt: string;
-  customerName?: string;
-  customerEmail?: string;
 }
 
 export interface OrderItem {
@@ -26,10 +24,6 @@ export interface OrderItem {
 export interface OrderDetail extends OrderSummary {
   customerId: string;
   items: OrderItem[];
-  eventId?: string;
-  eventTitle?: string;
-  currency?: string;
-  expiresAt?: string;
 }
 
 export interface Attendee {
@@ -43,33 +37,6 @@ export interface Attendee {
 }
 
 export type RefundStatus = "Pending" | "Processed" | "Rejected";
-
-export interface WebhookLogSummary {
-  id: string;
-  provider: string;
-  txnRef: string;
-  signatureValid: boolean;
-  receivedAt: string;
-  payloadLength: number;
-}
-
-export interface WebhookLogDetail extends Omit<WebhookLogSummary, "payloadLength"> {
-  payload: string;
-}
-
-export interface OrderPage {
-  items: OrderSummary[];
-  totalCount: number;
-  page: number;
-  pageSize: number;
-  totalPages: number;
-}
-
-export interface WebhookLogPage {
-  items: WebhookLogSummary[];
-  nextCursor: string | null;
-  hasMore: boolean;
-}
 
 export interface RefundRequest {
   id: string;
@@ -120,15 +87,8 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 }
 
 export const ordersApi = {
-  listByCustomer: (customerId: string, opts?: { status?: string; search?: string; page?: number; pageSize?: number }) => {
-    const params = new URLSearchParams();
-    if (opts?.status) params.set("status", opts.status);
-    if (opts?.search) params.set("search", opts.search);
-    if (opts?.page) params.set("page", String(opts.page));
-    if (opts?.pageSize) params.set("pageSize", String(opts.pageSize));
-    const qs = params.toString();
-    return get<OrderPage>(`/api/orders/customer/${encodeURIComponent(customerId)}${qs ? `?${qs}` : ""}`);
-  },
+  listByCustomer: (customerId: string) =>
+    get<OrderSummary[]>(`/api/orders/customer/${encodeURIComponent(customerId)}`),
 
   detail: (orderId: string) => get<OrderDetail>(`/api/orders/${encodeURIComponent(orderId)}`),
 
@@ -143,17 +103,4 @@ export const ordersApi = {
       approve,
       adminNote,
     }),
-};
-
-export const webhooksApi = {
-  list: (opts?: { provider?: string; limit?: number; cursor?: string }) => {
-    const params = new URLSearchParams();
-    if (opts?.provider) params.set("provider", opts.provider);
-    if (opts?.limit) params.set("limit", String(opts.limit));
-    if (opts?.cursor) params.set("cursor", opts.cursor);
-    const qs = params.toString();
-    return get<WebhookLogPage>(`/api/payments/admin/webhooks${qs ? `?${qs}` : ""}`);
-  },
-
-  detail: (id: string) => get<WebhookLogDetail>(`/api/payments/admin/webhooks/${encodeURIComponent(id)}`),
 };
