@@ -3,25 +3,15 @@ using Events.Contracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 using Orders.Contracts;
 using Orders.Internal.Application;
-using Orders.Internal.Application.Payment.Commands;
-using Orders.Internal.Application.Payment.Dtos;
-using Orders.Internal.Application.Payment.Handlers;
 using Orders.Internal.Domain;
 using Orders.Internal.Infrastructure;
 using Ticketing.Contracts;
 using Ticketing.Infrastructure.Core;
-using Orders.Internal.PaymentServices;
-using System.Text.Json;
-using System.IO;
-using Orders.Internal.Application.Payment;
-using System.Threading.RateLimiting;
 
 namespace Orders.Internal.Api;
 
@@ -63,44 +53,6 @@ public static class OrdersModule
 
         services.AddScoped<IOrdersModuleApi, OrdersModuleApi>();
         services.AddHostedService<OrderExpiryWorker>();
-        services.AddHostedService<WebhookRetentionWorker>();
-
-        // Đăng ký cấu hình và dịch vụ thanh toán VNPay / MoMo
-        var paymentSection = configuration.GetSection(PaymentOptions.SectionName);
-        services.Configure<PaymentOptions>(paymentSection);
-        services.Configure<VnPayOptions>(paymentSection.GetSection(nameof(PaymentOptions.VnPay)));
-        services.Configure<MoMoOptions>(paymentSection.GetSection(nameof(PaymentOptions.MoMo)));
-        services.AddScoped<VnPayPaymentService>();
-        services.AddScoped<MoMoPaymentService>();
-
-        // Đăng ký Payment Handlers (Application layer)
-        services.AddScoped<VnPayIpnHandler>();
-        services.AddScoped<MoMoIpnHandler>();
-        services.AddScoped<VnPayCreateHandler>();
-        services.AddScoped<MoMoCreateHandler>();
-
-        // Centralized Payment State Machine (Plan 03)
-        services.AddScoped<PaymentStateMachine>();
-
-        // Rate limiting for admin webhook endpoints (Plan 05)
-        services.AddRateLimiter(options =>
-        {
-            options.AddPolicy("admin-webhooks", httpContext =>
-                RateLimitPartition.GetFixedWindowLimiter(
-                    partitionKey: httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? httpContext.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
-                    factory: _ => new FixedWindowRateLimiterOptions
-                    {
-                        PermitLimit = 100,
-                        Window = TimeSpan.FromMinutes(1),
-                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-                        QueueLimit = 10
-                    }));
-        });
-
-        // Payment health check (Plan 09)
-        services.AddHealthChecks()
-            .AddCheck<PaymentHealthCheck>("payments", tags: new[] { "payments", "ready" });
-
         return services;
     }
 
@@ -690,11 +642,6 @@ public static class OrdersModule
         .WithTags("Refunds")
         .RequireAuthorization(p => p.RequireRole("Admin"));
 
-        // ───────────────────────────────────────────────
-        // Thanh toán VNPay & MoMo
-        // ───────────────────────────────────────────────
-        var paymentsGroup = app.MapGroup("/api/payments");
-
         // VNPay: Tạo URL thanh toán cho đơn hàng Pending
         paymentsGroup.MapPost("/vnpay/create", async (
             HttpContext context,
@@ -778,237 +725,6 @@ public static class OrdersModule
             OperationId = "VnPayIpn"
         })
         .Produces<IpnResponse>(StatusCodes.Status200OK);
-
-        //
-        // VNPay: Return URL (browser redirect sau khi khách thanh toán xong)
-        paymentsGroup.MapGet("/vnpay/return", async (
-            HttpContext context,
-            VnPayPaymentService vnpay,
-            OrdersDbContext db) =>
-        {
-            var query = context.Request.Query;
-            var paramsDict = query.ToDictionary(k => k.Key, v => v.Value.ToString());
-            
-           var secureHash = paramsDict.GetValueOrDefault("vnp_SecureHash", "");
-           var isValid = vnpay.VerifyIpnSignature(paramsDict, secureHash);
-
-           var responseCode = paramsDict.GetValueOrDefault("vnp_ResponseCode", "");
-           var txnRef = paramsDict.GetValueOrDefault("vnp_TxnRef", "");
-
-            var statusText = (isValid && responseCode == "00") ? "success" : "failed";
-            var redirectUrl = "https://sukienbanve.id.vn" + "/payment/return?status=" + statusText + "&order=" + Uri.EscapeDataString(txnRef);
-            return Results.Redirect(redirectUrl);
-        })
-        .WithName("VnPayReturn")
-        .WithTags("Payments")
-        .AllowAnonymous()
-        .WithOpenApi(op => new(op)
-        {
-            Summary = "VNPay return URL",
-            Description = "Browser redirect after customer completes payment.",
-            OperationId = "VnPayReturn"
-        });
-
-        //         // MoMo: Tạo yêu cầu thanh toán
-        paymentsGroup.MapPost("/momo/create", async (
-            HttpContext context,
-            Guid orderId,
-            MoMoCreateHandler handler,
-            IOptions<MoMoOptions> momoOptions,
-            CancellationToken ct) =>
-        {
-            if (!TryGetCurrentUserId(context.User, out var currentUserId))
-                return Results.Unauthorized();
-
-            var apiBaseUrl = $"{context.Request.Scheme}://{context.Request.Host}";
-            var momoOpts = momoOptions.Value;
-            var redirectUrl = string.IsNullOrWhiteSpace(momoOpts.ReturnUrl) ? $"{apiBaseUrl}/api/payments/momo/return" : momoOpts.ReturnUrl;
-            var notifyUrl = string.IsNullOrWhiteSpace(momoOpts.NotifyUrl) ? $"{apiBaseUrl}/api/payments/momo/ipn" : momoOpts.NotifyUrl;
-
-            try
-            {
-                var command = CreateMoMoPaymentCommand.FromRequest(
-                    new CreateMoMoPaymentRequest { OrderId = orderId },
-                    redirectUrl, notifyUrl, currentUserId.ToString());
-                var result = await handler.HandleAsync(command, ct);
-                return Results.Ok(new
-                {
-                    payUrl = result.PayUrl,
-                    orderId = result.OrderId,
-                    requestId = result.RequestId,
-                    amount = result.Amount,
-                    signature = result.Signature,
-                    fields = result.FormFields
-                });
-            }
-            catch (InvalidOperationException ex)
-            {
-                return Results.Conflict(new { error = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                return Results.Problem(title: "Payment Error", detail: ex.Message, statusCode: 500);
-            }
-        })
-        .WithName("CreateMoMoPayment")
-        .WithTags("Payments")
-        .RequireAuthorization()
-        .RequireRateLimiting("orders-checkout")
-        .WithOpenApi(op => new(op)
-        {
-            Summary = "Create MoMo payment request",
-            Description = "Returns form fields to POST to MoMo gateway (v2).",
-            OperationId = "CreateMoMoPayment"
-        })
-        .Produces<CreateMoMoPaymentResponse>(StatusCodes.Status200OK)
-        .ProducesProblem(StatusCodes.Status400BadRequest)
-        .ProducesProblem(StatusCodes.Status401Unauthorized)
-        .ProducesProblem(StatusCodes.Status403Forbidden)
-        .ProducesProblem(StatusCodes.Status409Conflict)
-        .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
-
-        // MoMo: IPN (Instant Payment Notification)
-        paymentsGroup.MapPost("/momo/ipn", async (
-            HttpContext context,
-            MoMoIpnHandler handler,
-            CancellationToken ct) =>
-        {
-            using var reader = new StreamReader(context.Request.Body);
-            var body = await reader.ReadToEndAsync(ct);
-
-            // Parse JSON body từ MoMo (giữ raw value để tính chữ ký đúng)
-            var paramsDict = MoMoPaymentService.ParseIpnJson(body);
-
-            var signature = paramsDict.GetValueOrDefault("signature", "");
-            var orderIdStr = paramsDict.GetValueOrDefault("orderId", "");
-            var momoRequestId = paramsDict.GetValueOrDefault("requestId", "");
-
-            // Idempotency key: MOMO:orderId:requestId:hashPrefix
-            var idempotencyKey = string.IsNullOrEmpty(orderIdStr) || string.IsNullOrEmpty(signature)
-                ? Guid.NewGuid().ToString("N")
-                : $"MOMO:{orderIdStr}:{momoRequestId}:{signature[..Math.Min(16, signature.Length)]}";
-
-            var request = HandleMoMoIpnCommand.FromRequest(
-                new MoMoIpnRequest
-                {
-                    OrderId = orderIdStr,
-                    Signature = signature,
-                    Body = body,
-                    Parameters = paramsDict
-                },
-                idempotencyKey);
-
-            var result = await handler.HandleAsync(request, ct);
-            return Results.Ok(new { resultCode = result.ResultCode, message = result.Message });
-        })
-        .WithName("MoMoIpn")
-        .WithTags("Payments")
-        .AllowAnonymous()
-        .WithOpenApi(op => new(op)
-        {
-            Summary = "MoMo IPN callback",
-            Description = "Gateway callback. Returns JSON {resultCode, message}.",
-            OperationId = "MoMoIpn"
-        })
-        .Produces<object>(StatusCodes.Status200OK);
-
-        //
-
-       // MoMo: Return URL (redirect từ MoMo app)
-       paymentsGroup.MapGet("/momo/return", (
-           HttpContext context) =>
-       {
-          var query = context.Request.Query;
-           var queryDict = query.ToDictionary(k => k.Key, v => v.Value.ToString());
-           var resultCode = queryDict.GetValueOrDefault("resultCode", "");
-           var orderId = queryDict.GetValueOrDefault("orderId", "");
-
-           var statusText = (resultCode == "0") ? "success" : "failed";
-            var redirectUrl = $"/payment/return?status={statusText}&order={orderId}";
-            return Results.Redirect(redirectUrl);
-        })
-        .WithName("MoMoReturn")
-        .WithTags("Payments")
-        .AllowAnonymous();
-
-        // ───────────────────────────────────────────────
-        // Admin: Webhook log dashboard
-        // ───────────────────────────────────────────────
-        paymentsGroup.MapGet("/admin/webhooks", async (
-            OrdersDbContext db,
-            string? provider,
-            int limit,
-            CancellationToken ct) =>
-        {
-            var query = db.PaymentWebhookLogs.AsNoTracking().AsQueryable();
-            if (!string.IsNullOrWhiteSpace(provider))
-                query = query.Where(w => string.Equals(w.Provider, provider, StringComparison.OrdinalIgnoreCase));
-
-            var logs = await query
-                .OrderByDescending(w => w.ReceivedAt)
-                .Take(Math.Min(limit <= 0 ? 50 : limit, 200))
-                .Select(w => new
-                {
-                    w.Id,
-                    w.Provider,
-                    w.TxnRef,
-                    w.SignatureValid,
-                    w.ReceivedAt,
-                    w.Payload,
-                    payloadLength = w.Payload.Length
-                })
-                .ToListAsync(ct);
-
-            return Results.Ok(new
-            {
-                items = logs.Select(w => new
-                {
-                    w.Id,
-                    w.Provider,
-                    w.TxnRef,
-                    w.SignatureValid,
-                    w.ReceivedAt,
-                    payloadLength = w.Payload.Length
-                }),
-                nextCursor = (string?)null,
-                hasMore = false
-            });
-        })
-        .WithName("ListPaymentWebhookLogs")
-        .WithTags("Admin")
-        .RequireAuthorization(p => p.RequireRole("Admin"))
-        .RequireRateLimiting("admin-webhooks");
-
-        paymentsGroup.MapGet("/admin/webhooks/{id:guid}", async (
-            Guid id,
-            OrdersDbContext db,
-            CancellationToken ct) =>
-        {
-            var log = await db.PaymentWebhookLogs.AsNoTracking()
-                .FirstOrDefaultAsync(w => w.Id == id, ct);
-            if (log is null)
-                return Results.NotFound();
-            return Results.Ok(new
-            {
-                log.Id,
-                log.Provider,
-                log.TxnRef,
-                log.SignatureValid,
-                log.ReceivedAt,
-                log.Payload
-            });
-        })
-        .WithName("GetPaymentWebhookLog")
-        .WithTags("Admin")
-        .RequireAuthorization(p => p.RequireRole("Admin"))
-        .RequireRateLimiting("admin-webhooks")
-        .WithOpenApi(op => new(op)
-        {
-            Summary = "Get webhook log detail",
-            Description = "Get details of a specific payment webhook log entry.",
-            OperationId = "GetPaymentWebhookLog"
-        });
-
         return app;
     }
 
