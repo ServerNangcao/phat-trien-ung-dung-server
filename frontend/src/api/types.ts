@@ -191,7 +191,6 @@ export interface UserProfile {
   taxCode: string;
   taxAddress: string;
   taxEmail: string;
-  twoFactorEnabled: boolean;
 }
 
 export type ManagedEventStatus =

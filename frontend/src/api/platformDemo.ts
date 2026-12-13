@@ -31,7 +31,6 @@ const DEFAULT_PROFILE: UserProfile = {
   taxCode: "0316889900",
   taxAddress: "12 Nguyễn Huệ, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh",
   taxEmail: "accounting@nightsandnotes.vn",
-  twoFactorEnabled: true,
 };
 
 const DEFAULT_MANAGED_EVENTS: ManagedEvent[] = [

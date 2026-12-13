@@ -3,7 +3,6 @@ import { Check, Lock, ReceiptText, ShieldCheck, User } from "lucide-react";
 import { getAccessToken, isDemoMode } from "../../api/client";
 import { ticketingApi } from "../../api/service";
 import type { UserProfile } from "../../api/types";
-import { StatusBadge } from "../../components/ui/StatusBadge";
 import { useSession } from "../auth/hooks/use-session";
 
 type ProfileTab = "info" | "vat" | "security";
@@ -43,7 +42,6 @@ function getInitialProfile(name?: string, email?: string): UserProfile {
     taxCode: "",
     taxAddress: "",
     taxEmail: "",
-    twoFactorEnabled: false,
   };
 }
 
@@ -133,13 +131,6 @@ export function ProfilePage() {
     }
   };
 
-  const handleToggle2FA = () => {
-    const updated = { ...profile, twoFactorEnabled: !profile.twoFactorEnabled };
-    setProfile(updated);
-    localStorage.setItem(storageKey, JSON.stringify(updated));
-    notify(updated.twoFactorEnabled ? "Đã bật xác thực 2 lớp (2FA)." : "Đã tắt xác thực 2 lớp (2FA).");
-  };
-
   const handlePasswordSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (passwordForm.next.length < 8) {
@@ -204,19 +195,13 @@ export function ProfilePage() {
                 <p className="truncate text-xs text-[#526066]">{profile.email || user?.email || "Chưa cập nhật email"}</p>
               </div>
             </div>
-            <div className="mt-4 flex items-center justify-between border-t border-slate-200 pt-3.5 text-xs">
-              <span className="text-[#526066]">Bảo mật 2FA</span>
-              <StatusBadge tone={profile.twoFactorEnabled ? "success" : "warning"}>
-                {profile.twoFactorEnabled ? "Đang bật" : "Chưa bật"}
-              </StatusBadge>
-            </div>
           </div>
 
           <nav aria-label="Danh mục hồ sơ" className="rounded-2xl border border-white/15 bg-[#22B56B] p-2 space-y-1">
             {[
               { id: "info" as const, label: "Thông tin cá nhân", icon: User },
               { id: "vat" as const, label: "Xuất hóa đơn VAT", icon: ReceiptText },
-              { id: "security" as const, label: "Bảo mật & 2FA", icon: ShieldCheck },
+              { id: "security" as const, label: "Bảo mật", icon: ShieldCheck },
             ].map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
@@ -402,25 +387,6 @@ export function ProfilePage() {
 
           {tab === "security" && (
             <div className="space-y-8">
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-5">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 font-bold text-[#182226]">
-                    <ShieldCheck size={18} className="text-[#F05B45]" />
-                    <span>Xác thực hai lớp (2FA)</span>
-                  </div>
-                  <p className="text-xs text-[#526066]">
-                    Bảo vệ tài khoản bằng mã OTP khi đăng nhập từ thiết bị lạ.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleToggle2FA}
-                  className={profile.twoFactorEnabled ? "btn-outline" : "btn-primary"}
-                >
-                  {profile.twoFactorEnabled ? "Tắt 2FA" : "Bật 2FA"}
-                </button>
-              </div>
-
               <form onSubmit={handlePasswordSubmit} className="space-y-4">
                 <div className="flex items-center gap-2 font-bold text-[#182226]">
                   <Lock size={17} className="text-[#526066]" />
