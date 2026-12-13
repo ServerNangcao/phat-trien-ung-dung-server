@@ -127,7 +127,6 @@ export interface UserSession {
 
 export interface AuthResponse {
   accessToken: string;
-  refreshToken: string;
   expiresAt: string;
   userId: string;
   email: string;

@@ -19,6 +19,7 @@ internal sealed class ApplicationUser : IdentityUser<Guid>
             Email = email,
             FullName = fullName,
             PhoneNumber = phoneNumber,
+            SecurityStamp = Guid.NewGuid().ToString("N"),
             IsActive = true,
             CreatedAt = DateTime.UtcNow
         };

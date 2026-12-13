@@ -142,10 +142,12 @@ public static class EventsModule
         // GET /api/events/{id}/cover-image-url
         events.MapGet("/{id:guid}/cover-image-url", async (
             Guid id,
+            HttpContext ctx,
             GetCoverImageUrlHandler handler,
             CancellationToken ct) =>
         {
-            var result = await handler.HandleAsync(id, ct);
+            Guid? currentUserId = TryGetOrganizerId(ctx, out var uid) ? uid : null;
+            var result = await handler.HandleAsync(id, currentUserId, IsAdmin(ctx), ct);
             return result.ToHttpResult();
         });
 

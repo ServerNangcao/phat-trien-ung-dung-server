@@ -13,6 +13,8 @@ namespace Ticketing.Internal.Application;
 /// </summary>
 internal sealed class TicketingService : ITicketingModuleApi
 {
+    internal const int MaxActiveReservationsPerCustomer = 5;
+
     private readonly TicketingDbContext _db;
     private readonly QrSigner _signer;
     private readonly ILogger<TicketingService> _logger;
@@ -93,6 +95,20 @@ internal sealed class TicketingService : ITicketingModuleApi
                     existing.ExpiresAt,
                     existing.Status);
             }
+        }
+
+        var now = DateTime.UtcNow;
+        var activeReservationCount = await _db.Reservations
+            .AsNoTracking()
+            .CountAsync(r => r.CustomerId == customerId &&
+                             (r.Status == ReservationStatus.Active || r.Status == ReservationStatus.PaymentPending) &&
+                             r.ExpiresAt > now,
+                cancellationToken);
+
+        if (activeReservationCount >= MaxActiveReservationsPerCustomer)
+        {
+            throw new InvalidOperationException(
+                $"Bạn đang có tối đa {MaxActiveReservationsPerCustomer} lượt giữ vé chưa thanh toán. Vui lòng thanh toán hoặc hủy bớt trước khi đặt thêm.");
         }
 
         // 2. Kiểm tra trạng thái sự kiện & hạng vé trước khi trừ kho

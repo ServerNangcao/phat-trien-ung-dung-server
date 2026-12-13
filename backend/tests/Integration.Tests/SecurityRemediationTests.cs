@@ -1,4 +1,7 @@
+using System.Net;
 using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
 using CheckIn.Internal.Api;
 using CheckIn.Internal.Application;
 using CheckIn.Internal.Infrastructure;
@@ -10,15 +13,22 @@ using Events.Internal.Features.Storage;
 using Events.Internal.Infrastructure;
 using Events.Internal.Infrastructure.Storage;
 using Identity.Internal.Api;
+using Identity.Internal.Application.DTOs;
 using Identity.Internal.Application.Services;
+using Identity.Internal.Application.Validators;
 using Identity.Internal.Domain;
 using Identity.Internal.Infrastructure;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Orders.Internal.Api;
@@ -404,6 +414,282 @@ public class SecurityRemediationTests : IDisposable
 
         Assert.NotEqual(plainSha, hmacHash);
         Assert.Equal(64, hmacHash.Length);
+    }
+
+    [Fact]
+    public async Task GetCoverImageUrlHandler_HidesNonPublicEvents_AllowsOwnerAndAdmin()
+    {
+        var organizerId = Guid.NewGuid();
+        var venue = Venue.Create("Cover Venue", "Addr", "HCM", 100);
+        _eventsDb.Venues.Add(venue);
+        await _eventsDb.SaveChangesAsync();
+
+        var draftEvent = Event.Create(organizerId, CategoryMusicId, venue.Id, "Draft Cover", "draft-cover", null,
+            DateTime.UtcNow.AddDays(4), DateTime.UtcNow.AddDays(5));
+        draftEvent.SetCoverImage($"events/{draftEvent.Id}/cover.jpg");
+        _eventsDb.Events.Add(draftEvent);
+        await _eventsDb.SaveChangesAsync();
+
+        var handler = new GetCoverImageUrlHandler(_eventsDb, new StubR2Storage(null));
+
+        var anonResult = await handler.HandleAsync(draftEvent.Id);
+        Assert.False(anonResult.IsSuccess);
+        Assert.Equal(ErrorCodes.NotFound, anonResult.ErrorCode);
+
+        var otherUserResult = await handler.HandleAsync(draftEvent.Id, currentUserId: Guid.NewGuid(), isAdmin: false);
+        Assert.False(otherUserResult.IsSuccess);
+        Assert.Equal(ErrorCodes.NotFound, otherUserResult.ErrorCode);
+
+        var ownerResult = await handler.HandleAsync(draftEvent.Id, currentUserId: organizerId, isAdmin: false);
+        Assert.True(ownerResult.IsSuccess);
+        Assert.Equal("https://r2.test/get", ownerResult.Value);
+
+        var adminResult = await handler.HandleAsync(draftEvent.Id, currentUserId: null, isAdmin: true);
+        Assert.True(adminResult.IsSuccess);
+        Assert.Equal("https://r2.test/get", adminResult.Value);
+    }
+
+    [Fact]
+    public async Task ReserveAsync_EnforcesMaxActiveReservationsPerCustomer()
+    {
+        var ticketing = new TicketingService(_ticketingDb, new QrSigner(_qrKey), NullLogger<TicketingService>.Instance);
+        var eventId = Guid.NewGuid();
+        var tier = TicketType.Create(eventId, "Standard", 100_000m, 50, 4);
+        _ticketingDb.TicketTypes.Add(tier);
+        await _ticketingDb.SaveChangesAsync();
+
+        var customerId = Guid.NewGuid();
+        for (var i = 0; i < TicketingService.MaxActiveReservationsPerCustomer; i++)
+        {
+            await ticketing.ReserveAsync(customerId, eventId, tier.Id, 1, Guid.NewGuid().ToString("N"));
+        }
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ticketing.ReserveAsync(customerId, eventId, tier.Id, 1, Guid.NewGuid().ToString("N")));
+    }
+
+    [Fact]
+    public async Task RefreshAsync_ReadsOnlyCookie_AndOmitsRefreshTokenFromJsonBody()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        using var identityDb = new IdentityDbContext(new DbContextOptionsBuilder<IdentityDbContext>().UseSqlite(conn).Options);
+        identityDb.Database.EnsureCreated();
+
+        var user = ApplicationUser.Create("cookie-user@example.com", "Cookie User");
+        identityDb.Users.Add(user);
+        await identityDb.SaveChangesAsync();
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Secret"] = $"{Guid.NewGuid():N}{Guid.NewGuid():N}",
+                ["Jwt:Issuer"] = "test-issuer",
+                ["Jwt:Audience"] = "test-audience"
+            })
+            .Build();
+
+        var userManager = new StubIdentityUserManager(user);
+        var jwtService = new JwtTokenService(config, userManager, identityDb, NullLogger<JwtTokenService>.Instance);
+        var rawRefresh = await jwtService.GenerateRefreshTokenAsync(user.Id);
+
+        // Sending refresh token in JSON body without cookie must fail with 401
+        var bodyOnlyContext = new DefaultHttpContext();
+        var bodyJson = JsonSerializer.Serialize(new { refreshToken = rawRefresh });
+        bodyOnlyContext.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(bodyJson));
+        bodyOnlyContext.Request.ContentType = "application/json";
+
+        var bodyOnlyResult = await IdentityEndpoints.RefreshAsync(bodyOnlyContext, jwtService);
+        Assert.Equal(StatusCodes.Status401Unauthorized, Assert.IsAssignableFrom<IStatusCodeHttpResult>(bodyOnlyResult).StatusCode);
+
+        // Sending refresh token in cookie succeeds, sets rotated cookie, and omits refreshToken in JSON
+        var cookieContext = new DefaultHttpContext();
+        cookieContext.Request.Headers.Cookie = $"{IdentityEndpoints.RefreshTokenCookieName}={Uri.EscapeDataString(rawRefresh)}";
+
+        var okResult = await IdentityEndpoints.RefreshAsync(cookieContext, jwtService);
+        var okObject = Assert.IsType<Ok<AuthResponse>>(okResult);
+        Assert.NotNull(okObject.Value);
+        Assert.Null(okObject.Value.RefreshToken);
+
+        var serialized = JsonSerializer.Serialize(okObject.Value);
+        Assert.DoesNotContain("refreshToken", serialized, StringComparison.OrdinalIgnoreCase);
+
+        var setCookie = cookieContext.Response.Headers.SetCookie.ToString();
+        Assert.Contains($"{IdentityEndpoints.RefreshTokenCookieName}=", setCookie, StringComparison.Ordinal);
+        Assert.Contains("httponly", setCookie, StringComparison.OrdinalIgnoreCase);
+
+        // In Production, refresh cookie must remain Secure even behind HTTP reverse-proxy termination
+        var prodServices = new ServiceCollection()
+            .AddSingleton<IWebHostEnvironment>(new StubWebHostEnvironment("Production"))
+            .BuildServiceProvider();
+        var secondRefresh = okObject.Value.RefreshToken ?? setCookie
+            .Split(';', StringSplitOptions.TrimEntries)[0]
+            .Split('=', 2)[1];
+        var prodContext = new DefaultHttpContext { RequestServices = prodServices };
+        prodContext.Request.IsHttps = false;
+        prodContext.Request.Headers.Cookie = $"{IdentityEndpoints.RefreshTokenCookieName}={secondRefresh}";
+
+        var prodResult = await IdentityEndpoints.RefreshAsync(prodContext, jwtService);
+        Assert.IsType<Ok<AuthResponse>>(prodResult);
+        var prodCookie = prodContext.Response.Headers.SetCookie.ToString();
+        Assert.Contains("; secure", prodCookie, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ValidateAccessTokenPrincipalAsync_RejectsChangedSecurityStampAndInactiveUser()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        using var identityDb = new IdentityDbContext(new DbContextOptionsBuilder<IdentityDbContext>().UseSqlite(conn).Options);
+        identityDb.Database.EnsureCreated();
+
+        var user = ApplicationUser.Create("stamp-user@example.com", "Stamp User");
+        var initialStamp = user.SecurityStamp!;
+        identityDb.Users.Add(user);
+        await identityDb.SaveChangesAsync();
+
+        var services = new ServiceCollection().AddSingleton(identityDb).BuildServiceProvider();
+        var scheme = new AuthenticationScheme(JwtBearerDefaults.AuthenticationScheme, null, typeof(JwtBearerHandler));
+
+        TokenValidatedContext BuildContext(string stamp) => new(
+            new DefaultHttpContext { RequestServices = services },
+            scheme,
+            new JwtBearerOptions())
+        {
+            Principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+                new Claim(JwtTokenService.SecurityStampClaimType, stamp)
+            ], JwtBearerDefaults.AuthenticationScheme))
+        };
+
+        // 1. Active user with matching stamp passes
+        var validCtx = BuildContext(initialStamp);
+        await IdentityModule.ValidateAccessTokenPrincipalAsync(validCtx);
+        Assert.Null(validCtx.Result);
+
+        // 2. Rotated SecurityStamp invalidates old access token immediately
+        user.SecurityStamp = Guid.NewGuid().ToString("N");
+        await identityDb.SaveChangesAsync();
+
+        var staleCtx = BuildContext(initialStamp);
+        await IdentityModule.ValidateAccessTokenPrincipalAsync(staleCtx);
+        Assert.NotNull(staleCtx.Result?.Failure);
+
+        // 3. Inactive user fails even with matching stamp
+        user.SetActive(false);
+        await identityDb.SaveChangesAsync();
+
+        var inactiveCtx = BuildContext(user.SecurityStamp!);
+        await IdentityModule.ValidateAccessTokenPrincipalAsync(inactiveCtx);
+        Assert.NotNull(inactiveCtx.Result?.Failure);
+    }
+
+    [Fact]
+    public async Task UpdateProfileAndCreateOrder_ValidateInputsAndPreferJwtEmail()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        using var identityDb = new IdentityDbContext(new DbContextOptionsBuilder<IdentityDbContext>().UseSqlite(conn).Options);
+        identityDb.Database.EnsureCreated();
+
+        var user = ApplicationUser.Create("profile@example.com", "Original Name");
+        identityDb.Users.Add(user);
+        await identityDb.SaveChangesAsync();
+
+        var validator = new UpdateProfileRequestValidator();
+        var userManager = new StubIdentityUserManager(user);
+        var profileCtx = new DefaultHttpContext { User = MakePrincipal(user.Id, "Customer") };
+
+        var invalidPhoneResult = await IdentityEndpoints.UpdateProfileAsync(
+            new UpdateProfileRequest("Valid Name", "not-a-phone!@#"),
+            validator,
+            profileCtx,
+            userManager);
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, Assert.IsAssignableFrom<IStatusCodeHttpResult>(invalidPhoneResult).StatusCode);
+
+        var validProfileResult = await IdentityEndpoints.UpdateProfileAsync(
+            new UpdateProfileRequest("  Updated Name  ", " 0901234567 "),
+            validator,
+            profileCtx,
+            userManager);
+        Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(validProfileResult).StatusCode);
+        Assert.Equal("Updated Name", user.FullName);
+        Assert.Equal("0901234567", user.PhoneNumber);
+
+        // Orders: prefers JWT email claim over spoofed request.Email, and rejects malformed fallback email
+        var ticketing = new TicketingService(_ticketingDb, new QrSigner(_qrKey), NullLogger<TicketingService>.Instance);
+        var eventId = Guid.NewGuid();
+        var tier = TicketType.Create(eventId, "GA", 100_000m, 10, 4);
+        _ticketingDb.TicketTypes.Add(tier);
+        await _ticketingDb.SaveChangesAsync();
+
+        var customerId = Guid.NewGuid();
+        var res1 = await ticketing.ReserveAsync(customerId, eventId, tier.Id, 1, Guid.NewGuid().ToString("N"));
+        var jwtEmailPrincipal = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, customerId.ToString()),
+            new Claim(ClaimTypes.Role, "Customer"),
+            new Claim(ClaimTypes.Email, "verified@example.com")
+        ], "TestAuth"));
+
+        var orderRes = await OrdersModule.CreateOrderAsync(
+            new DefaultHttpContext { User = jwtEmailPrincipal },
+            new CheckoutOrderRequest(res1.Id, "Buyer", "spoofed@attacker.test"),
+            _ordersDb,
+            ticketing,
+            CancellationToken.None);
+        Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(orderRes).StatusCode);
+        var createdOrder = await _ordersDb.Orders.SingleAsync(o => o.ReservationId == res1.Id);
+        Assert.Equal("verified@example.com", createdOrder.CustomerEmail);
+
+        var res2 = await ticketing.ReserveAsync(customerId, eventId, tier.Id, 1, Guid.NewGuid().ToString("N"));
+        var badEmailRes = await OrdersModule.CreateOrderAsync(
+            new DefaultHttpContext { User = MakePrincipal(customerId, "Customer") },
+            new CheckoutOrderRequest(res2.Id, "Buyer", "invalid-email-address"),
+            _ordersDb,
+            ticketing,
+            CancellationToken.None);
+        Assert.Equal(StatusCodes.Status400BadRequest, Assert.IsAssignableFrom<IStatusCodeHttpResult>(badEmailRes).StatusCode);
+    }
+
+    private sealed class StubIdentityUserManager(ApplicationUser user)
+        : UserManager<ApplicationUser>(new StubUserStore(user), null!, null!, null!, null!, null!, null!, null!, null!)
+    {
+        public override Task<ApplicationUser?> FindByIdAsync(string userId) =>
+            Task.FromResult(Guid.TryParse(userId, out var id) && id == user.Id ? user : null);
+
+        public override Task<IList<string>> GetRolesAsync(ApplicationUser target) =>
+            Task.FromResult<IList<string>>(["Customer"]);
+
+        public override Task<IdentityResult> UpdateAsync(ApplicationUser target) =>
+            Task.FromResult(IdentityResult.Success);
+    }
+
+    private sealed class StubUserStore(ApplicationUser user) : IUserStore<ApplicationUser>
+    {
+        public void Dispose() { }
+        public Task<string> GetUserIdAsync(ApplicationUser target, CancellationToken ct) => Task.FromResult(target.Id.ToString());
+        public Task<string?> GetUserNameAsync(ApplicationUser target, CancellationToken ct) => Task.FromResult(target.UserName);
+        public Task SetUserNameAsync(ApplicationUser target, string? userName, CancellationToken ct) => Task.CompletedTask;
+        public Task<string?> GetNormalizedUserNameAsync(ApplicationUser target, CancellationToken ct) => Task.FromResult(target.NormalizedUserName);
+        public Task SetNormalizedUserNameAsync(ApplicationUser target, string? normalizedName, CancellationToken ct) => Task.CompletedTask;
+        public Task<IdentityResult> CreateAsync(ApplicationUser target, CancellationToken ct) => Task.FromResult(IdentityResult.Success);
+        public Task<IdentityResult> UpdateAsync(ApplicationUser target, CancellationToken ct) => Task.FromResult(IdentityResult.Success);
+        public Task<IdentityResult> DeleteAsync(ApplicationUser target, CancellationToken ct) => Task.FromResult(IdentityResult.Success);
+        public Task<ApplicationUser?> FindByIdAsync(string userId, CancellationToken ct) =>
+            Task.FromResult<ApplicationUser?>(Guid.TryParse(userId, out var id) && id == user.Id ? user : null);
+        public Task<ApplicationUser?> FindByNameAsync(string normalizedUserName, CancellationToken ct) => Task.FromResult<ApplicationUser?>(null);
+    }
+
+    private sealed class StubWebHostEnvironment(string environmentName) : IWebHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = environmentName;
+        public string ApplicationName { get; set; } = "Ticketing.Api";
+        public string WebRootPath { get; set; } = string.Empty;
+        public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
+        public string ContentRootPath { get; set; } = string.Empty;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
     private static ClaimsPrincipal MakePrincipal(Guid userId, string role) =>

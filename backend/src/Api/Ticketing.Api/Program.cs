@@ -19,6 +19,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddInfrastructureCore(builder.Configuration);
 
 builder.Services.AddOpenApi();
+builder.Services.AddProblemDetails();
 builder.Services.AddHealthChecks();
 builder.Services.AddAuthentication();
 builder.Services.AddAuthorization();
@@ -70,7 +71,9 @@ builder.Services.AddRateLimiter(options =>
     AddIpFixedPolicy(options, "auth-login", 10);
     AddIpFixedPolicy(options, "auth-register", 5);
     AddIpFixedPolicy(options, "auth-refresh", 20);
+    AddIpFixedPolicy(options, "auth-change-password", 5);
     AddIpFixedPolicy(options, "orders-checkout", 20);
+    AddIpFixedPolicy(options, "ticketing-reserve", 15);
 });
 
 var configuredOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
@@ -136,10 +139,42 @@ else
             forwardedHeadersOptions.KnownProxies.Add(ip);
         }
     }
+
+    var knownNetworks = builder.Configuration.GetSection("ReverseProxy:KnownNetworks").Get<string[]>() ?? [];
+    foreach (var cidr in knownNetworks)
+    {
+        if (System.Net.IPNetwork.TryParse(cidr, out var network))
+        {
+            forwardedHeadersOptions.KnownIPNetworks.Add(network);
+        }
+    }
 }
 app.UseForwardedHeaders(forwardedHeadersOptions);
 
 app.UseSecurityHeaders();
+app.UseExceptionHandler(exceptionApp =>
+{
+    exceptionApp.Run(async context =>
+    {
+        var exceptionFeature = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
+        if (exceptionFeature?.Error is not null)
+        {
+            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger("GlobalExceptionHandler");
+            logger.LogError(exceptionFeature.Error, "Unhandled exception while processing {Method} {Path}",
+                context.Request.Method, context.Request.Path);
+        }
+
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        context.Response.ContentType = "application/problem+json";
+        await context.Response.WriteAsJsonAsync(new
+        {
+            title = "Internal Server Error",
+            status = StatusCodes.Status500InternalServerError,
+            detail = "Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau."
+        });
+    });
+});
 app.UseCors();
 app.UseRateLimiter();
 

@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text;
 using Identity.Contracts;
 using Identity.Internal.Application.Services;
@@ -84,6 +85,10 @@ public static class IdentityModule
                 ValidateLifetime = true,
                 ClockSkew = TimeSpan.FromSeconds(30)
             };
+            options.Events = new JwtBearerEvents
+            {
+                OnTokenValidated = ValidateAccessTokenPrincipalAsync
+            };
         });
 
         services.AddAuthorization();
@@ -100,6 +105,43 @@ public static class IdentityModule
     public static IEndpointRouteBuilder MapIdentityEndpoints(this IEndpointRouteBuilder app)
     {
         return app.MapIdentityEndpointsInternal();
+    }
+
+    internal static async Task ValidateAccessTokenPrincipalAsync(TokenValidatedContext context)
+    {
+        var sub = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
+                  ?? context.Principal?.FindFirstValue("sub");
+
+        if (!Guid.TryParse(sub, out var userId) || userId == Guid.Empty)
+        {
+            context.Fail("Token không hợp lệ.");
+            return;
+        }
+
+        var dbContext = context.HttpContext.RequestServices.GetService<IdentityDbContext>();
+        if (dbContext is null)
+        {
+            return;
+        }
+
+        var userState = await dbContext.Users
+            .AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => new { u.IsActive, u.SecurityStamp })
+            .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
+
+        if (userState is null || !userState.IsActive)
+        {
+            context.Fail("Tài khoản không tồn tại hoặc đã bị khóa.");
+            return;
+        }
+
+        var tokenStamp = context.Principal?.FindFirstValue(JwtTokenService.SecurityStampClaimType);
+        if (string.IsNullOrEmpty(tokenStamp) ||
+            !string.Equals(tokenStamp, userState.SecurityStamp, StringComparison.Ordinal))
+        {
+            context.Fail("Phiên đăng nhập đã bị thu hồi. Vui lòng đăng nhập lại.");
+        }
     }
 
     private static bool IsPlaceholderJwtSecret(string secret) =>

@@ -627,13 +627,18 @@ public static class OrdersModule
 
         var claimEmail = context.User.FindFirstValue(ClaimTypes.Email) ??
                          context.User.FindFirstValue("email");
-        var customerEmail = !string.IsNullOrWhiteSpace(request.Email)
-            ? request.Email.Trim()
-            : claimEmail;
+        var customerEmail = !string.IsNullOrWhiteSpace(claimEmail)
+            ? claimEmail.Trim()
+            : request.Email?.Trim();
 
-        if (string.IsNullOrWhiteSpace(customerEmail))
+        if (string.IsNullOrWhiteSpace(customerEmail) ||
+            customerEmail.Length > 254 ||
+            customerEmail.Contains('\r') ||
+            customerEmail.Contains('\n') ||
+            !System.Net.Mail.MailAddress.TryCreate(customerEmail, out var parsedMail) ||
+            !string.Equals(parsedMail.Address, customerEmail, StringComparison.OrdinalIgnoreCase))
         {
-            return Results.BadRequest(new { error = "Vui lòng cung cấp email nhận vé." });
+            return Results.BadRequest(new { error = "Email nhận vé không hợp lệ." });
         }
 
         var claimName = context.User.FindFirstValue(ClaimTypes.Name) ??
@@ -641,6 +646,10 @@ public static class OrdersModule
         var customerName = !string.IsNullOrWhiteSpace(request.Name)
             ? request.Name.Trim()
             : (!string.IsNullOrWhiteSpace(claimName) ? claimName.Trim() : "Khách Hàng");
+        if (customerName.Length > 200)
+        {
+            return Results.BadRequest(new { error = "Tên người nhận vé không được vượt quá 200 ký tự." });
+        }
 
         var totalAmount = reservation.Quantity * reservation.UnitPrice;
         var ticketTypes = await ticketingApi.GetTypesAsync(reservation.EventId, ct);

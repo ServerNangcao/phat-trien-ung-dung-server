@@ -61,6 +61,8 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8080
       AllowedHosts: ${ALLOWED_HOSTS:-api.sukienbanve.id.vn;localhost;127.0.0.1}
+      ReverseProxy__KnownNetworks__0: ${REVERSE_PROXY_KNOWN_NETWORK_0:-172.16.0.0/12}
+      ReverseProxy__KnownNetworks__1: ${REVERSE_PROXY_KNOWN_NETWORK_1:-10.0.0.0/8}
       ApplyMigrationsOnStartup: "true"
       ConnectionStrings__DefaultConnection: Host=ticketing-db;Port=5432;Database=${POSTGRES_DB:-ticketing};Username=${POSTGRES_USER:-ticketing_app};Password=${POSTGRES_PASSWORD}
       ConnectionStrings__Redis: ticketing-redis:6379,password=${REDIS_PASSWORD}

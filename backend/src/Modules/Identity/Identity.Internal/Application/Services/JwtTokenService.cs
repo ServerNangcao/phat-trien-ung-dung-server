@@ -19,6 +19,8 @@ namespace Identity.Internal.Application.Services;
 /// </summary>
 internal sealed class JwtTokenService
 {
+    internal const string SecurityStampClaimType = "sst";
+
     private readonly IConfiguration _configuration;
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly IdentityDbContext _dbContext;
@@ -57,6 +59,7 @@ internal sealed class JwtTokenService
             new(JwtRegisteredClaimNames.Email, user.Email!),
             new(JwtRegisteredClaimNames.Name, user.FullName),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new(SecurityStampClaimType, user.SecurityStamp ?? string.Empty),
         };
 
         foreach (var role in roles)
