@@ -1,3 +1,5 @@
+using Events.Internal.Infrastructure;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -5,6 +7,8 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Events.Internal.Infrastructure.Migrations;
 
 /// <inheritdoc />
+[DbContext(typeof(EventsDbContext))]
+[Migration("20261124103000_RestrictCategoryAndVenueDeleteBehavior")]
 public partial class RestrictCategoryAndVenueDeleteBehavior : Migration
 {
     /// <inheritdoc />

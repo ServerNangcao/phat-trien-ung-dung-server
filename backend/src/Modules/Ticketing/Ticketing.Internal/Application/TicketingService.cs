@@ -78,6 +78,7 @@ internal sealed class TicketingService : ITicketingModuleApi
         if (!string.IsNullOrWhiteSpace(idempotencyKey))
         {
             var existing = await _db.Reservations
+                .AsNoTracking()
                 .Include(r => r.Items)
                 .ThenInclude(i => i.TicketType)
                 .FirstOrDefaultAsync(r => r.CustomerId == customerId && r.IdempotencyKey == idempotencyKey, cancellationToken);
@@ -136,10 +137,21 @@ internal sealed class TicketingService : ITicketingModuleApi
                 $"Mỗi đơn hàng chỉ được đặt tối đa {ticketType.MaxPerOrder} vé cho hạng vé '{ticketType.Name}'.");
         }
 
-        // 3. Trừ kho nguyên tử (Atomic Update) - Đảm bảo chỉ trừ khi còn đủ vé sẵn có
+        // 3. Chèn Reservation trước để Unique Index chặn trùng Idempotency-Key ngay tại bước INSERT
+        //    mà không giữ row-lock trên TicketTypes, sau đó mới trừ kho nguyên tử (Atomic Update).
         await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken);
         try
         {
+            var price = ticketType.Price;
+
+            // Thiết lập TTL 10 phút cho lượt giữ vé (Reservation 10p)
+            var expiresAt = DateTime.UtcNow.AddMinutes(10);
+            var reservation = Reservation.Create(customerId, eventId, expiresAt, idempotencyKey);
+            reservation.AddItem(ticketTypeId, quantity);
+
+            _db.Reservations.Add(reservation);
+            await _db.SaveChangesAsync(cancellationToken);
+
             var rowsAffected = await _db.TicketTypes
                 .Where(t => t.Id == ticketTypeId &&
                             t.EventId == eventId &&
@@ -151,18 +163,10 @@ internal sealed class TicketingService : ITicketingModuleApi
             if (rowsAffected == 0)
             {
                 await tx.RollbackAsync(cancellationToken);
+                _db.ChangeTracker.Clear();
                 throw new InvalidOperationException("Không đủ vé hoặc vé đã hết.");
             }
 
-            var price = ticketType.Price;
-
-            // 3. Thiết lập TTL 10 phút cho lượt giữ vé (Reservation 10p)
-            var expiresAt = DateTime.UtcNow.AddMinutes(10);
-            var reservation = Reservation.Create(customerId, eventId, expiresAt, idempotencyKey);
-            reservation.AddItem(ticketTypeId, quantity);
-
-            _db.Reservations.Add(reservation);
-            await _db.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
 
             _logger.LogInformation("Đã giữ thành công {Quantity} vé loại {TypeId} cho khách {CustomerId}, hết hạn lúc {ExpiresAt}",
@@ -181,8 +185,10 @@ internal sealed class TicketingService : ITicketingModuleApi
         catch (DbUpdateException ex) when (BaseDbContext.IsUniqueConstraintViolation(ex) && !string.IsNullOrWhiteSpace(idempotencyKey))
         {
             await tx.RollbackAsync(cancellationToken);
+            _db.ChangeTracker.Clear();
 
             var existingReservation = await _db.Reservations
+                .AsNoTracking()
                 .Include(r => r.Items)
                 .ThenInclude(i => i.TicketType)
                 .FirstOrDefaultAsync(r => r.CustomerId == customerId && r.IdempotencyKey == idempotencyKey, cancellationToken);
@@ -206,6 +212,7 @@ internal sealed class TicketingService : ITicketingModuleApi
         catch
         {
             await tx.RollbackAsync(cancellationToken);
+            _db.ChangeTracker.Clear();
             throw;
         }
     }

@@ -1,0 +1,98 @@
+# ──────────────────────────────────────────────────────────
+# Isolated VPS Performance Test Stack — Ticketing System
+# Usage on VPS:
+#   docker compose -p ticketing-perf -f docker-compose.vps-perf.yml up -d
+# Cleanup on VPS:
+#   docker compose -p ticketing-perf -f docker-compose.vps-perf.yml down -v
+# ──────────────────────────────────────────────────────────
+
+services:
+  ticketing-db:
+    image: postgres:18-alpine
+    restart: "no"
+    environment:
+      PGDATA: /var/lib/postgresql/data
+      POSTGRES_DB: ${PERF_DB_NAME:-ticketing_perf}
+      POSTGRES_USER: ${PERF_DB_USER:-ticketing_perf}
+      POSTGRES_PASSWORD: ${PERF_DB_PASS:-perf_ephemeral_db_only}
+    volumes:
+      - perf_pgdata:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "1"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PERF_DB_USER:-ticketing_perf} -d ${PERF_DB_NAME:-ticketing_perf}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ticketing-redis:
+    image: redis:7-alpine
+    restart: "no"
+    command: >
+      redis-server
+      --maxmemory 100mb
+      --maxmemory-policy allkeys-lru
+      --save ""
+      --appendonly no
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "1"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ticketing-api:
+    image: ${TICKETING_API_IMAGE:-ghcr.io/servernangcao/phat-trien-ung-dung-server/ticketing-api:26ea93144bf47e067cd77d9c395dddd30ddd27be}
+    restart: "no"
+    ports:
+      - "127.0.0.1:8081:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      ApplyMigrationsOnStartup: "true"
+      ConnectionStrings__DefaultConnection: Host=ticketing-db;Port=5432;Database=${PERF_DB_NAME:-ticketing_perf};Username=${PERF_DB_USER:-ticketing_perf};Password=${PERF_DB_PASS:-perf_ephemeral_db_only}
+      ConnectionStrings__Redis: ticketing-redis:6379
+      ConnectionStrings__Hangfire: Host=ticketing-db;Port=5432;Database=${PERF_DB_NAME:-ticketing_perf};Username=${PERF_DB_USER:-ticketing_perf};Password=${PERF_DB_PASS:-perf_ephemeral_db_only}
+      Jwt__Secret: ${PERF_JWT_KEY:-perf_ephemeral_signing_key_minimum_32_bytes_ok}
+      Jwt__Issuer: ticketing-api
+      Jwt__Audience: ticketing-client
+      Jwt__ExpirationInMinutes: "60"
+      Ticketing__QrKey: ${PERF_QR_KEY:-perf_ephemeral_qr_hmac_key_minimum_32_bytes_ok}
+      PasswordReset__HmacSecret: ${PERF_RESET_KEY:-perf_ephemeral_reset_key_minimum_32_bytes_ok}
+      Payment__Mode: Simulated
+      Smtp__Enabled: "false"
+      ReverseProxy__TrustAllProxies: "true"
+      Logging__LogLevel__Default: Warning
+      Logging__LogLevel__Microsoft.EntityFrameworkCore: Warning
+    depends_on:
+      ticketing-db:
+        condition: service_healthy
+      ticketing-redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 640M
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "1"
+
+volumes:
+  perf_pgdata:

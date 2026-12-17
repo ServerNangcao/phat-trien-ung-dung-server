@@ -1,4 +1,5 @@
 using Events.Contracts;
+using Events.Internal.Infrastructure;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -278,6 +279,67 @@ public class TicketingReservationTests : IDisposable
         await db.Entry(ticketType).ReloadAsync();
         Assert.Equal(0, ticketType.ReservedQuantity);
         Assert.Equal(50, ticketType.AvailableQuantity);
+    }
+
+    [Fact]
+    public void DatabaseMigrations_DiscoverManualUniqueAndRestrictMigrations()
+    {
+        using var ticketingDb = new TicketingDbContext(_options);
+        var ticketingMigrations = ticketingDb.Database.GetMigrations();
+        Assert.Contains("20261124103000_MakeReservationIdempotencyIndexUnique", ticketingMigrations);
+
+        var eventsOptions = new DbContextOptionsBuilder<EventsDbContext>()
+            .UseSqlite("DataSource=:memory:")
+            .Options;
+        using var eventsDb = new EventsDbContext(eventsOptions);
+        var eventsMigrations = eventsDb.Database.GetMigrations();
+        Assert.Contains("20261124103000_RestrictCategoryAndVenueDeleteBehavior", eventsMigrations);
+    }
+
+    [Fact]
+    public async Task ReserveAsync_LastRemainingTicket_DuplicateIdempotencyKey_ReturnsExistingReservation()
+    {
+        using var db = new TicketingDbContext(_options);
+        var service = new TicketingService(db, new QrSigner(QrKey), NullLogger<TicketingService>.Instance);
+
+        var eventId = Guid.NewGuid();
+        var ticketType = TicketType.Create(eventId, "Last Seat", 300000, 1, 1);
+        db.TicketTypes.Add(ticketType);
+        await db.SaveChangesAsync();
+
+        var customerId = Guid.NewGuid();
+        var idempotencyKey = "last-seat-" + Guid.NewGuid();
+
+        var first = await service.ReserveAsync(customerId, eventId, ticketType.Id, 1, idempotencyKey);
+        var replay = await service.ReserveAsync(customerId, eventId, ticketType.Id, 1, idempotencyKey);
+
+        Assert.Equal(first.Id, replay.Id);
+
+        await db.Entry(ticketType).ReloadAsync();
+        Assert.Equal(1, ticketType.ReservedQuantity);
+        Assert.Equal(0, ticketType.AvailableQuantity);
+        Assert.Equal(1, await db.Reservations.CountAsync());
+    }
+
+    [Fact]
+    public async Task ReserveAsync_WhenInsufficientStock_RollsBackReservationRow()
+    {
+        using var db = new TicketingDbContext(_options);
+        var service = new TicketingService(db, new QrSigner(QrKey), NullLogger<TicketingService>.Instance);
+
+        var eventId = Guid.NewGuid();
+        var ticketType = TicketType.Create(eventId, "Limited", 300000, 1, 5);
+        db.TicketTypes.Add(ticketType);
+        await db.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ReserveAsync(Guid.NewGuid(), eventId, ticketType.Id, 2, Guid.NewGuid().ToString()));
+
+        Assert.Equal(0, await db.Reservations.CountAsync());
+
+        await db.Entry(ticketType).ReloadAsync();
+        Assert.Equal(0, ticketType.ReservedQuantity);
+        Assert.Equal(1, ticketType.AvailableQuantity);
     }
 
     private sealed class StubEventsModuleApi(EventBriefDto? brief) : IEventsModuleApi

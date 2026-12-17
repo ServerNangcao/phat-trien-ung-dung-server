@@ -39,6 +39,10 @@ screenshots/
 *.md
 docs/**/*.md
 !README.md
+!perf/README.md
+
+## Performance test reports
+perf/results/
 
 ## Admin UI Playwright
 admin-ui/e2e/.seed.json
