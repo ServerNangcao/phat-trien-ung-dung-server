@@ -19,8 +19,10 @@ public static class InfrastructureCoreExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        // System clock
+        // System clock & current user
         services.AddSingleton<IClock, SystemClock>();
+        services.AddHttpContextAccessor();
+        services.AddScoped<ICurrentUser, HttpContextCurrentUser>();
 
         // Outbox options
         services.Configure<OutboxOptions>(configuration.GetSection(OutboxOptions.SectionName));

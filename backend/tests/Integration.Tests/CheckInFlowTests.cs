@@ -203,7 +203,7 @@ public class CheckInFlowTests : IDisposable
         var staffContext = CreateHttpContext(staffId, "Staff");
 
         // 1. Quét vé hợp lệ
-        var res1 = await CheckInModule.ScanAsync(
+        var res1 = await CheckInEndpoints.ScanAsync(
             staffContext,
             new CheckInScanRequest(Code: ticket.QrSignature, EventId: ev.Id, Gate: "Cổng A"),
             _checkInService,
@@ -222,7 +222,7 @@ public class CheckInFlowTests : IDisposable
         Assert.Equal(ticket.Id, validLog.TicketId);
 
         // 2. Quét lại vé đó -> used kèm firstUsedAt và ticketTypeName, log có TicketId
-        var res2 = await CheckInModule.ScanAsync(
+        var res2 = await CheckInEndpoints.ScanAsync(
             staffContext,
             new CheckInScanRequest(Code: ticket.QrSignature, EventId: ev.Id, Gate: "Cổng A"),
             _checkInService,
@@ -250,7 +250,7 @@ public class CheckInFlowTests : IDisposable
         await _checkInService.AssignStaffAsync(ev.Id, staffId.ToString());
         var (_, cancelledTicket) = await IssueTicketAsync(ev.Id, "Standard", cancelled: true);
 
-        var res = await CheckInModule.ScanAsync(
+        var res = await CheckInEndpoints.ScanAsync(
             CreateHttpContext(staffId, "Staff"),
             new CheckInScanRequest(Code: cancelledTicket.QrSignature, EventId: ev.Id),
             _checkInService,
@@ -280,7 +280,7 @@ public class CheckInFlowTests : IDisposable
 
         var tampered = ticket.QrSignature[..^4] + "0000";
 
-        var res = await CheckInModule.ScanAsync(
+        var res = await CheckInEndpoints.ScanAsync(
             CreateHttpContext(staffId, "Staff"),
             new CheckInScanRequest(Code: tampered, EventId: ev.Id),
             _checkInService,
@@ -304,7 +304,7 @@ public class CheckInFlowTests : IDisposable
 
         var (_, otherTicket) = await IssueTicketAsync(otherEvent.Id);
 
-        var res = await CheckInModule.ScanAsync(
+        var res = await CheckInEndpoints.ScanAsync(
             CreateHttpContext(staffId, "Staff"),
             new CheckInScanRequest(Code: otherTicket.QrSignature, EventId: selectedEvent.Id),
             _checkInService,
@@ -332,7 +332,7 @@ public class CheckInFlowTests : IDisposable
 
         var staffContext = CreateHttpContext(staffId, "Staff");
 
-        var res1 = await CheckInModule.ScanAsync(
+        var res1 = await CheckInEndpoints.ScanAsync(
             staffContext,
             new CheckInScanRequest(Code: ticket.Code, EventId: ev.Id),
             _checkInService,
@@ -346,7 +346,7 @@ public class CheckInFlowTests : IDisposable
         Assert.Equal("Early Bird", body1.GetProperty("ticketTypeName").GetString());
         Assert.Equal(1, body1.GetProperty("count").GetInt32());
 
-        var res2 = await CheckInModule.ScanAsync(
+        var res2 = await CheckInEndpoints.ScanAsync(
             staffContext,
             new CheckInScanRequest(Code: ticket.Code.ToLowerInvariant(), EventId: ev.Id),
             _checkInService,
@@ -368,7 +368,7 @@ public class CheckInFlowTests : IDisposable
         var ev = await CreateEventAsync(organizerId, "Restricted Event");
         var (_, ticket) = await IssueTicketAsync(ev.Id);
 
-        var res = await CheckInModule.ScanAsync(
+        var res = await CheckInEndpoints.ScanAsync(
             CreateHttpContext(unassignedStaffId, "Staff"),
             new CheckInScanRequest(Code: ticket.QrSignature, EventId: ev.Id),
             _checkInService,
@@ -395,7 +395,7 @@ public class CheckInFlowTests : IDisposable
         await _checkInService.AssignStaffAsync(assignedDraft.Id, staffId.ToString());
         await _checkInService.AssignStaffAsync(assignedCancelled.Id, staffId.ToString());
 
-        var res = await CheckInModule.GetMyEventsAsync(
+        var res = await CheckInEndpoints.GetMyEventsAsync(
             CreateHttpContext(staffId, "Staff"),
             _checkInService,
             _eventsApi,
@@ -423,7 +423,7 @@ public class CheckInFlowTests : IDisposable
         var lockedStaff = await SeedUserAsync("locked@example.com", "Locked Staff", StaffRoleId, isActive: false);
 
         // User không tồn tại -> 404
-        var notFoundRes = await CheckInModule.AssignEventStaffAsync(
+        var notFoundRes = await EventStaffEndpoints.AssignEventStaffAsync(
             CreateHttpContext(ownerOrganizerId, "Organizer"),
             onSaleEvent.Id,
             new AssignStaffApiRequest(Email: "missing@example.com"),
@@ -434,7 +434,7 @@ public class CheckInFlowTests : IDisposable
         Assert.Equal(StatusCodes.Status404NotFound, Assert.IsAssignableFrom<IStatusCodeHttpResult>(notFoundRes).StatusCode);
 
         // Organizer không sở hữu sự kiện -> 403
-        var forbidRes = await CheckInModule.AssignEventStaffAsync(
+        var forbidRes = await EventStaffEndpoints.AssignEventStaffAsync(
             CreateHttpContext(otherOrganizerId, "Organizer"),
             onSaleEvent.Id,
             new AssignStaffApiRequest(Email: staffUser.Email),
@@ -445,7 +445,7 @@ public class CheckInFlowTests : IDisposable
         Assert.IsType<ForbidHttpResult>(forbidRes);
 
         // User không có role Staff -> 422
-        var nonStaffRes = await CheckInModule.AssignEventStaffAsync(
+        var nonStaffRes = await EventStaffEndpoints.AssignEventStaffAsync(
             CreateHttpContext(ownerOrganizerId, "Organizer"),
             onSaleEvent.Id,
             new AssignStaffApiRequest(Email: customerUser.Email),
@@ -456,7 +456,7 @@ public class CheckInFlowTests : IDisposable
         Assert.Equal(StatusCodes.Status422UnprocessableEntity, Assert.IsAssignableFrom<IStatusCodeHttpResult>(nonStaffRes).StatusCode);
 
         // User bị khóa -> 422
-        var lockedRes = await CheckInModule.AssignEventStaffAsync(
+        var lockedRes = await EventStaffEndpoints.AssignEventStaffAsync(
             CreateHttpContext(ownerOrganizerId, "Organizer"),
             onSaleEvent.Id,
             new AssignStaffApiRequest(Email: lockedStaff.Email),
@@ -467,7 +467,7 @@ public class CheckInFlowTests : IDisposable
         Assert.Equal(StatusCodes.Status422UnprocessableEntity, Assert.IsAssignableFrom<IStatusCodeHttpResult>(lockedRes).StatusCode);
 
         // Sự kiện đã hủy -> 409
-        var conflictRes = await CheckInModule.AssignEventStaffAsync(
+        var conflictRes = await EventStaffEndpoints.AssignEventStaffAsync(
             CreateHttpContext(ownerOrganizerId, "Organizer"),
             cancelledEvent.Id,
             new AssignStaffApiRequest(Email: staffUser.Email),
@@ -478,7 +478,7 @@ public class CheckInFlowTests : IDisposable
         Assert.Equal(StatusCodes.Status409Conflict, Assert.IsAssignableFrom<IStatusCodeHttpResult>(conflictRes).StatusCode);
 
         // Sự kiện đã kết thúc -> 409
-        var endedConflictRes = await CheckInModule.AssignEventStaffAsync(
+        var endedConflictRes = await EventStaffEndpoints.AssignEventStaffAsync(
             CreateHttpContext(ownerOrganizerId, "Organizer"),
             endedEvent.Id,
             new AssignStaffApiRequest(Email: staffUser.Email),
@@ -489,7 +489,7 @@ public class CheckInFlowTests : IDisposable
         Assert.Equal(StatusCodes.Status409Conflict, Assert.IsAssignableFrom<IStatusCodeHttpResult>(endedConflictRes).StatusCode);
 
         // Gán hợp lệ & idempotent (gán 2 lần đều 204, danh sách chỉ có 1)
-        var ok1 = await CheckInModule.AssignEventStaffAsync(
+        var ok1 = await EventStaffEndpoints.AssignEventStaffAsync(
             CreateHttpContext(ownerOrganizerId, "Organizer"),
             onSaleEvent.Id,
             new AssignStaffApiRequest(Email: staffUser.Email),
@@ -497,7 +497,7 @@ public class CheckInFlowTests : IDisposable
             _eventsApi,
             _identityApi,
             CancellationToken.None);
-        var ok2 = await CheckInModule.AssignEventStaffAsync(
+        var ok2 = await EventStaffEndpoints.AssignEventStaffAsync(
             CreateHttpContext(ownerOrganizerId, "Organizer"),
             onSaleEvent.Id,
             new AssignStaffApiRequest(Email: staffUser.Email),
@@ -508,7 +508,7 @@ public class CheckInFlowTests : IDisposable
         Assert.Equal(StatusCodes.Status204NoContent, Assert.IsAssignableFrom<IStatusCodeHttpResult>(ok1).StatusCode);
         Assert.Equal(StatusCodes.Status204NoContent, Assert.IsAssignableFrom<IStatusCodeHttpResult>(ok2).StatusCode);
 
-        var listRes = await CheckInModule.GetEventStaffAsync(
+        var listRes = await EventStaffEndpoints.GetEventStaffAsync(
             CreateHttpContext(ownerOrganizerId, "Organizer"),
             onSaleEvent.Id,
             _eventsApi,
@@ -520,7 +520,7 @@ public class CheckInFlowTests : IDisposable
         Assert.Equal("staff1@example.com", singleStaff.GetProperty("email").GetString());
 
         // Gỡ phân công -> 204
-        var unassignRes = await CheckInModule.UnassignEventStaffAsync(
+        var unassignRes = await EventStaffEndpoints.UnassignEventStaffAsync(
             CreateHttpContext(ownerOrganizerId, "Organizer"),
             onSaleEvent.Id,
             staffUser.Id,
@@ -530,7 +530,7 @@ public class CheckInFlowTests : IDisposable
 
         // Staff đã bị gỡ quét tiếp -> nhận 403
         var (_, ticket) = await IssueTicketAsync(onSaleEvent.Id);
-        var postUnassignScan = await CheckInModule.ScanAsync(
+        var postUnassignScan = await CheckInEndpoints.ScanAsync(
             CreateHttpContext(staffUser.Id, "Staff"),
             new CheckInScanRequest(Code: ticket.QrSignature, EventId: onSaleEvent.Id),
             _checkInService,

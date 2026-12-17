@@ -3,6 +3,7 @@ using Events.Internal.Infrastructure;
 using Events.Internal.Infrastructure.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Ticketing.Infrastructure.Core;
 using Ticketing.SharedKernel;
 
 namespace Events.Internal.Features.Events.ListEvents;
@@ -34,17 +35,6 @@ internal sealed record EventSummaryResponse(
     string CategoryName,
     string VenueCity,
     string? CoverImageUrl = null);
-
-internal sealed record PagedResult<T>(
-    IReadOnlyList<T> Items,
-    int TotalCount,
-    int Page,
-    int PageSize)
-{
-    public int TotalPages => (int)Math.Ceiling((double)TotalCount / PageSize);
-    public bool HasNextPage => Page < TotalPages;
-    public bool HasPreviousPage => Page > 1;
-}
 
 internal sealed class ListEventsHandler(
     EventsDbContext db,
@@ -78,7 +68,7 @@ internal sealed class ListEventsHandler(
             q = q.Where(e => e.CategoryId == query.CategoryId.Value);
         else if (!string.IsNullOrWhiteSpace(query.Category) && query.Category != "Tất cả")
         {
-            var cat = EscapeLikePattern(query.Category.Trim());
+            var cat = PostgresLikeHelper.EscapePattern(query.Category.Trim());
             q = q.Where(e => e.Category.Name == query.Category.Trim() || EF.Functions.ILike(e.Category.Name, $"%{cat}%"));
         }
 
@@ -96,7 +86,7 @@ internal sealed class ListEventsHandler(
         // Full-text search theo title (case-insensitive)
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            var escapedSearch = EscapeLikePattern(query.Search.Trim());
+            var escapedSearch = PostgresLikeHelper.EscapePattern(query.Search.Trim());
             q = q.Where(e => EF.Functions.ILike(e.Title, $"%{escapedSearch}%"));
         }
 
@@ -155,9 +145,4 @@ internal sealed class ListEventsHandler(
             query.Page,
             query.PageSize));
     }
-
-    private static string EscapeLikePattern(string input) =>
-        input.Replace(@"\", @"\\", StringComparison.Ordinal)
-             .Replace("%", @"\%", StringComparison.Ordinal)
-             .Replace("_", @"\_", StringComparison.Ordinal);
 }

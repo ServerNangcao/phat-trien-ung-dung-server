@@ -3,6 +3,7 @@ using Events.Internal.Infrastructure;
 using Events.Internal.Infrastructure.Caching;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
+using Ticketing.Infrastructure.Core;
 using Ticketing.SharedKernel;
 
 namespace Events.Internal.Features.Events.UpdateEvent;
@@ -44,9 +45,9 @@ internal sealed class UpdateEventHandler(
         UpdateEventRequest request,
         CancellationToken cancellationToken = default)
     {
-        var validation = await validator.ValidateAsync(request, cancellationToken);
-        if (!validation.IsValid)
-            return Result.Validation(string.Join("; ", validation.Errors.Select(e => e.ErrorMessage)));
+        var validation = await validator.ValidateToResultAsync(request, cancellationToken);
+        if (validation.IsFailure)
+            return validation;
 
         var @event = await db.Events.FirstOrDefaultAsync(e => e.Id == eventId, cancellationToken);
         if (@event is null)

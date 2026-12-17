@@ -372,7 +372,7 @@ public class IdentityTests
         var existingUser = ApplicationUser.Create("existing@example.com", "Existing User");
         var userManager = new RegisterTestUserManager(existingUser: existingUser);
 
-        var result = await IdentityEndpoints.RegisterAsync(request, validator, userManager, null!);
+        var result = await AuthEndpoints.RegisterAsync(request, validator, userManager, null!);
 
         var statusCodeResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
         Assert.Equal(StatusCodes.Status409Conflict, statusCodeResult.StatusCode);
@@ -389,7 +389,7 @@ public class IdentityTests
         var duplicateError = IdentityResult.Failed(new IdentityError { Code = "DuplicateEmail", Description = "Email is taken." });
         var userManager = new RegisterTestUserManager(existingUser: null, createResult: duplicateError);
 
-        var result = await IdentityEndpoints.RegisterAsync(request, validator, userManager, null!);
+        var result = await AuthEndpoints.RegisterAsync(request, validator, userManager, null!);
 
         var statusCodeResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
         Assert.Equal(StatusCodes.Status409Conflict, statusCodeResult.StatusCode);
@@ -405,7 +405,7 @@ public class IdentityTests
         var request = new RegisterRequest("race@example.com", "Race User", "SecurePassword123!", PhoneNumber: null);
         var userManager = new RegisterTestUserManager(existingUser: null, throwDbUpdateOnCreate: true);
 
-        var result = await IdentityEndpoints.RegisterAsync(request, validator, userManager, null!);
+        var result = await AuthEndpoints.RegisterAsync(request, validator, userManager, null!);
 
         var statusCodeResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
         Assert.Equal(StatusCodes.Status409Conflict, statusCodeResult.StatusCode);
@@ -451,7 +451,7 @@ public class IdentityTests
         using var harness = CreateOtpTestHarness();
         var user = await harness.SeedUserAsync("otp-user@example.com", "Otp User");
 
-        var result = await IdentityEndpoints.ForgotPasswordAsync(
+        var result = await PasswordResetEndpoints.ForgotPasswordAsync(
             new ForgotPasswordRequest(user.Email!),
             new ForgotPasswordRequestValidator(),
             harness.UserManager,
@@ -486,7 +486,7 @@ public class IdentityTests
     {
         using var harness = CreateOtpTestHarness();
 
-        var result = await IdentityEndpoints.ForgotPasswordAsync(
+        var result = await PasswordResetEndpoints.ForgotPasswordAsync(
             new ForgotPasswordRequest("missing@example.com"),
             new ForgotPasswordRequestValidator(),
             harness.UserManager,
@@ -509,7 +509,7 @@ public class IdentityTests
         using var harness = CreateOtpTestHarness();
         var user = await harness.SeedUserAsync("cooldown@example.com", "Cooldown User");
 
-        await IdentityEndpoints.ForgotPasswordAsync(
+        await PasswordResetEndpoints.ForgotPasswordAsync(
             new ForgotPasswordRequest(user.Email!),
             new ForgotPasswordRequestValidator(),
             harness.UserManager,
@@ -522,7 +522,7 @@ public class IdentityTests
 
         harness.Clock.Advance(TimeSpan.FromSeconds(20));
 
-        var secondResult = await IdentityEndpoints.ForgotPasswordAsync(
+        var secondResult = await PasswordResetEndpoints.ForgotPasswordAsync(
             new ForgotPasswordRequest(user.Email!),
             new ForgotPasswordRequestValidator(),
             harness.UserManager,
@@ -546,7 +546,7 @@ public class IdentityTests
         var user = await harness.SeedUserAsync("smtp-fail@example.com", "Smtp Fail");
         harness.NotificationsApi.ShouldThrow = true;
 
-        var result = await IdentityEndpoints.ForgotPasswordAsync(
+        var result = await PasswordResetEndpoints.ForgotPasswordAsync(
             new ForgotPasswordRequest(user.Email!),
             new ForgotPasswordRequestValidator(),
             harness.UserManager,
@@ -563,7 +563,7 @@ public class IdentityTests
 
         // Khi email lỗi, OTP đã được thu hồi nên user có thể thử lại ngay khi SMTP hoạt động lại
         harness.NotificationsApi.ShouldThrow = false;
-        var retryResult = await IdentityEndpoints.ForgotPasswordAsync(
+        var retryResult = await PasswordResetEndpoints.ForgotPasswordAsync(
             new ForgotPasswordRequest(user.Email!),
             new ForgotPasswordRequestValidator(),
             harness.UserManager,
@@ -587,7 +587,7 @@ public class IdentityTests
         harness.DbContext.RefreshTokens.Add(refreshToken);
         await harness.DbContext.SaveChangesAsync();
 
-        await IdentityEndpoints.ForgotPasswordAsync(
+        await PasswordResetEndpoints.ForgotPasswordAsync(
             new ForgotPasswordRequest(user.Email!),
             new ForgotPasswordRequestValidator(),
             harness.UserManager,
@@ -600,7 +600,7 @@ public class IdentityTests
 
         var otpCode = harness.NotificationsApi.SentOtps.Single().OtpCode;
 
-        var resetResult = await IdentityEndpoints.ResetPasswordAsync(
+        var resetResult = await PasswordResetEndpoints.ResetPasswordAsync(
             new ResetPasswordRequest(user.Email!, otpCode, "NewSecurePassword123!"),
             new ResetPasswordRequestValidator(),
             harness.UserManager,
@@ -620,7 +620,7 @@ public class IdentityTests
         Assert.True(storedRefresh.IsRevoked);
 
         // Dùng lại chính OTP đó lần nữa phải bị từ chối
-        var replayResult = await IdentityEndpoints.ResetPasswordAsync(
+        var replayResult = await PasswordResetEndpoints.ResetPasswordAsync(
             new ResetPasswordRequest(user.Email!, otpCode, "AnotherSecurePass123!"),
             new ResetPasswordRequestValidator(),
             harness.UserManager,
@@ -639,7 +639,7 @@ public class IdentityTests
         using var harness = CreateOtpTestHarness();
         var user = await harness.SeedUserAsync("lockout@example.com", "Lockout User");
 
-        await IdentityEndpoints.ForgotPasswordAsync(
+        await PasswordResetEndpoints.ForgotPasswordAsync(
             new ForgotPasswordRequest(user.Email!),
             new ForgotPasswordRequestValidator(),
             harness.UserManager,
@@ -655,7 +655,7 @@ public class IdentityTests
 
         for (var i = 0; i < 5; i++)
         {
-            var failResult = await IdentityEndpoints.ResetPasswordAsync(
+            var failResult = await PasswordResetEndpoints.ResetPasswordAsync(
                 new ResetPasswordRequest(user.Email!, wrongOtp, "NewSecurePassword123!"),
                 new ResetPasswordRequestValidator(),
                 harness.UserManager,
@@ -669,7 +669,7 @@ public class IdentityTests
         }
 
         // Sau 5 lần sai, ngay cả OTP đúng cũng bị khóa
-        var lockedResult = await IdentityEndpoints.ResetPasswordAsync(
+        var lockedResult = await PasswordResetEndpoints.ResetPasswordAsync(
             new ResetPasswordRequest(user.Email!, realOtp, "NewSecurePassword123!"),
             new ResetPasswordRequestValidator(),
             harness.UserManager,
@@ -690,7 +690,7 @@ public class IdentityTests
         using var harness = CreateOtpTestHarness();
         var user = await harness.SeedUserAsync("expired@example.com", "Expired User");
 
-        await IdentityEndpoints.ForgotPasswordAsync(
+        await PasswordResetEndpoints.ForgotPasswordAsync(
             new ForgotPasswordRequest(user.Email!),
             new ForgotPasswordRequestValidator(),
             harness.UserManager,
@@ -704,7 +704,7 @@ public class IdentityTests
         var otpCode = harness.NotificationsApi.SentOtps.Single().OtpCode;
         harness.Clock.Advance(TimeSpan.FromMinutes(11));
 
-        var result = await IdentityEndpoints.ResetPasswordAsync(
+        var result = await PasswordResetEndpoints.ResetPasswordAsync(
             new ResetPasswordRequest(user.Email!, otpCode, "NewSecurePassword123!"),
             new ResetPasswordRequestValidator(),
             harness.UserManager,
@@ -727,7 +727,7 @@ public class IdentityTests
         harness.UserManager.NextResetResult = IdentityResult.Failed(
             new IdentityError { Code = "PasswordRequiresUpper", Description = "Password requires uppercase." });
 
-        await IdentityEndpoints.ForgotPasswordAsync(
+        await PasswordResetEndpoints.ForgotPasswordAsync(
             new ForgotPasswordRequest(user.Email!),
             new ForgotPasswordRequestValidator(),
             harness.UserManager,
@@ -740,7 +740,7 @@ public class IdentityTests
 
         var otpCode = harness.NotificationsApi.SentOtps.Single().OtpCode;
 
-        var failedReset = await IdentityEndpoints.ResetPasswordAsync(
+        var failedReset = await PasswordResetEndpoints.ResetPasswordAsync(
             new ResetPasswordRequest(user.Email!, otpCode, "lowercaseonly1!"),
             new ResetPasswordRequestValidator(),
             harness.UserManager,
@@ -757,7 +757,7 @@ public class IdentityTests
 
         // Thử lại với mật khẩu hợp lệ vẫn dùng được chính mã OTP đó
         harness.UserManager.NextResetResult = IdentityResult.Success;
-        var successReset = await IdentityEndpoints.ResetPasswordAsync(
+        var successReset = await PasswordResetEndpoints.ResetPasswordAsync(
             new ResetPasswordRequest(user.Email!, otpCode, "ValidStrongPassword123!"),
             new ResetPasswordRequestValidator(),
             harness.UserManager,

@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
-using QRCoder;
 using Ticketing.Contracts;
+using Ticketing.Infrastructure.Core;
 
 namespace Notifications.Internal.Application;
 
@@ -101,12 +101,6 @@ internal static class TicketEmailRenderer
             """;
     }
 
-    internal static byte[] GenerateQrPngBytes(string payload)
-    {
-        var safePayload = string.IsNullOrEmpty(payload) ? "INVALID" : payload;
-        using var generator = new QRCodeGenerator();
-        using var qrData = generator.CreateQrCode(safePayload, QRCodeGenerator.ECCLevel.Q);
-        var pngQr = new PngByteQRCode(qrData);
-        return pngQr.GetGraphic(8);
-    }
+    internal static byte[] GenerateQrPngBytes(string payload) =>
+        QrCodeHelper.GeneratePngBytes(payload, pixelsPerModule: 8);
 }

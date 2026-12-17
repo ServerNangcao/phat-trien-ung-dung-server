@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Amazon.S3;
 using Events.Contracts;
 using Events.Internal.Features.Events.ChangeEventStatus;
@@ -23,6 +22,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ticketing.Contracts;
 using Ticketing.Infrastructure.Core;
 using Ticketing.Infrastructure.Core.Storage;
+using Ticketing.SharedKernel;
 
 namespace Events.Internal.Api;
 
@@ -90,9 +90,6 @@ public static class EventsModule
         return services;
     }
 
-    private const string AdminRole = "Admin";
-    private const string OrganizerRole = "Organizer";
-
     public static IEndpointRouteBuilder MapEventsEndpoints(this IEndpointRouteBuilder app)
     {
         var events = app.MapGroup("/api/events").WithTags("Events");
@@ -126,16 +123,14 @@ public static class EventsModule
         // GET /api/events/{id}
         events.MapGet("/{id:guid}", async (Guid id, HttpContext ctx, GetEventHandler handler, CancellationToken ct) =>
         {
-            Guid? currentUserId = TryGetOrganizerId(ctx, out var uid) ? uid : null;
-            var result = await handler.HandleAsync(id, currentUserId, IsAdmin(ctx), ct);
+            var result = await handler.HandleAsync(id, ctx.User.GetUserIdOrNull(), ctx.User.IsAdmin(), ct);
             return result.ToHttpResult();
         });
 
         // GET /api/events/slug/{slug}
         events.MapGet("/slug/{slug}", async (string slug, HttpContext ctx, GetEventHandler handler, CancellationToken ct) =>
         {
-            Guid? currentUserId = TryGetOrganizerId(ctx, out var uid) ? uid : null;
-            var result = await handler.HandleBySlugAsync(slug, currentUserId, IsAdmin(ctx), ct);
+            var result = await handler.HandleBySlugAsync(slug, ctx.User.GetUserIdOrNull(), ctx.User.IsAdmin(), ct);
             return result.ToHttpResult();
         });
 
@@ -146,8 +141,7 @@ public static class EventsModule
             GetCoverImageUrlHandler handler,
             CancellationToken ct) =>
         {
-            Guid? currentUserId = TryGetOrganizerId(ctx, out var uid) ? uid : null;
-            var result = await handler.HandleAsync(id, currentUserId, IsAdmin(ctx), ct);
+            var result = await handler.HandleAsync(id, ctx.User.GetUserIdOrNull(), ctx.User.IsAdmin(), ct);
             return result.ToHttpResult();
         });
 
@@ -163,13 +157,13 @@ public static class EventsModule
             int pageSize = 20,
             CancellationToken ct = default) =>
         {
-            if (!TryGetOrganizerId(ctx, out var organizerId))
+            if (!ctx.User.TryGetUserId(out var organizerId))
                 return Results.Problem("Không xác định được danh tính Organizer.", statusCode: 401);
 
             var query = new ListOrganizerEventsQuery(organizerId, status, search, page, pageSize);
             var result = await handler.HandleAsync(query, ct);
             return result.ToHttpResult();
-        }).RequireAuthorization(p => p.RequireRole(OrganizerRole, AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Organizer, AppRoles.Admin));
 
         // POST /api/events
         events.MapPost("/", async (
@@ -178,12 +172,12 @@ public static class EventsModule
             HttpContext ctx,
             CancellationToken ct) =>
         {
-            if (!TryGetOrganizerId(ctx, out var organizerId))
+            if (!ctx.User.TryGetUserId(out var organizerId))
                 return Results.Problem("Không xác định được danh tính Organizer.", statusCode: 401);
 
             var result = await handler.HandleAsync(organizerId, request, ct);
             return result.ToHttpResult(201);
-        }).RequireAuthorization(p => p.RequireRole(OrganizerRole, AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Organizer, AppRoles.Admin));
 
         // PUT /api/events/{id}
         events.MapPut("/{id:guid}", async (
@@ -193,12 +187,12 @@ public static class EventsModule
             HttpContext ctx,
             CancellationToken ct) =>
         {
-            if (!TryGetOrganizerId(ctx, out var organizerId))
+            if (!ctx.User.TryGetUserId(out var organizerId))
                 return Results.Problem("Không xác định được danh tính Organizer.", statusCode: 401);
 
             var result = await handler.HandleAsync(id, organizerId, request, ct);
             return result.ToHttpResult(204);
-        }).RequireAuthorization(p => p.RequireRole(OrganizerRole, AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Organizer, AppRoles.Admin));
 
         // POST /api/events/{id}/submit
         events.MapPost("/{id:guid}/submit", async (
@@ -207,12 +201,12 @@ public static class EventsModule
             HttpContext ctx,
             CancellationToken ct) =>
         {
-            if (!TryGetOrganizerId(ctx, out var organizerId))
+            if (!ctx.User.TryGetUserId(out var organizerId))
                 return Results.Problem("Không xác định được danh tính Organizer.", statusCode: 401);
 
             var result = await handler.SubmitForApprovalAsync(id, organizerId, ct);
             return result.ToHttpResult(204);
-        }).RequireAuthorization(p => p.RequireRole(OrganizerRole, AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Organizer, AppRoles.Admin));
 
         // POST /api/events/{id}/cancel: Hủy sự kiện (Organizer hoặc Admin)
         events.MapPost("/{id:guid}/cancel", async (
@@ -222,18 +216,18 @@ public static class EventsModule
             HttpContext ctx,
             CancellationToken ct) =>
         {
-            var isAdmin = IsAdmin(ctx);
+            var isAdmin = ctx.User.IsAdmin();
             Guid? organizerId = null;
             if (!isAdmin)
             {
-                if (!TryGetOrganizerId(ctx, out var orgId))
+                if (!ctx.User.TryGetUserId(out var orgId))
                     return Results.Problem("Yêu cầu quyền Organizer hoặc Admin để hủy sự kiện.", statusCode: 401);
                 organizerId = orgId;
             }
 
             var result = await handler.CancelAsync(id, organizerId, isAdmin, body?.Reason, ct);
             return result.ToHttpResult(204);
-        }).RequireAuthorization(p => p.RequireRole(OrganizerRole, AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Organizer, AppRoles.Admin));
 
         // POST /api/events/{id}/cover-image/presign
         events.MapPost("/{id:guid}/cover-image/presign", async (
@@ -243,12 +237,12 @@ public static class EventsModule
             HttpContext ctx,
             CancellationToken ct) =>
         {
-            if (!TryGetOrganizerId(ctx, out var organizerId))
+            if (!ctx.User.TryGetUserId(out var organizerId))
                 return Results.Problem("Không xác định được danh tính Organizer.", statusCode: 401);
 
             var result = await handler.HandleAsync(id, organizerId, body.ContentType, ct);
             return result.ToHttpResult();
-        }).RequireAuthorization(p => p.RequireRole(OrganizerRole, AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Organizer, AppRoles.Admin));
 
         // POST /api/events/{id}/cover-image/confirm
         events.MapPost("/{id:guid}/cover-image/confirm", async (
@@ -258,12 +252,12 @@ public static class EventsModule
             HttpContext ctx,
             CancellationToken ct) =>
         {
-            if (!TryGetOrganizerId(ctx, out var organizerId))
+            if (!ctx.User.TryGetUserId(out var organizerId))
                 return Results.Problem("Không xác định được danh tính Organizer.", statusCode: 401);
 
             var result = await handler.HandleAsync(id, organizerId, body.ObjectKey, ct);
             return result.ToHttpResult(204);
-        }).RequireAuthorization(p => p.RequireRole(OrganizerRole, AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Organizer, AppRoles.Admin));
 
         // ── Events: Admin (JWT Bearer + Role=Admin required) ──────────
 
@@ -279,7 +273,7 @@ public static class EventsModule
             var query = new ListOrganizerEventsQuery(null, status, search, page, pageSize);
             var result = await handler.HandleAsync(query, ct);
             return result.ToHttpResult();
-        }).RequireAuthorization(p => p.RequireRole(AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Admin));
 
         // POST /api/events/{id}/approve
         events.MapPost("/{id:guid}/approve", async (
@@ -289,7 +283,7 @@ public static class EventsModule
         {
             var result = await handler.ApproveAsync(id, ct);
             return result.ToHttpResult(204);
-        }).RequireAuthorization(p => p.RequireRole(AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Admin));
 
         // POST /api/events/{id}/reject
         events.MapPost("/{id:guid}/reject", async (
@@ -300,7 +294,7 @@ public static class EventsModule
         {
             var result = await handler.RejectAsync(id, body.Reason, ct);
             return result.ToHttpResult(204);
-        }).RequireAuthorization(p => p.RequireRole(AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Admin));
 
         // POST /api/events/{id}/end
         events.MapPost("/{id:guid}/end", async (
@@ -310,7 +304,7 @@ public static class EventsModule
         {
             var result = await handler.EndAsync(id, ct);
             return result.ToHttpResult(204);
-        }).RequireAuthorization(p => p.RequireRole(AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Admin));
 
         // ── Categories ────────────────────────────────────────────────
 
@@ -327,7 +321,7 @@ public static class EventsModule
         {
             var result = await handler.CreateAsync(request, ct);
             return result.ToHttpResult(201);
-        }).RequireAuthorization(p => p.RequireRole(AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Admin));
 
         // ── Venues ────────────────────────────────────────────────────
 
@@ -347,7 +341,7 @@ public static class EventsModule
         {
             var result = await handler.CreateAsync(request, ct);
             return result.ToHttpResult(201);
-        }).RequireAuthorization(p => p.RequireRole(OrganizerRole, AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Organizer, AppRoles.Admin));
 
         // ── Reports & Analytics ───────────────────────────────────────
 
@@ -358,18 +352,18 @@ public static class EventsModule
             HttpContext ctx,
             CancellationToken ct) =>
         {
-            var isAdmin = IsAdmin(ctx);
+            var isAdmin = ctx.User.IsAdmin();
             Guid? organizerId = null;
             if (!isAdmin)
             {
-                if (!TryGetOrganizerId(ctx, out var orgId))
+                if (!ctx.User.TryGetUserId(out var orgId))
                     return Results.Problem("Không xác định được danh tính Organizer.", statusCode: 401);
                 organizerId = orgId;
             }
 
             var result = await handler.HandleAsync(id, organizerId, isAdmin, ct);
             return result.ToHttpResult();
-        }).RequireAuthorization(p => p.RequireRole(OrganizerRole, AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Organizer, AppRoles.Admin));
 
         // GET /api/reports/events/organizer/{organizerId}
         reports.MapGet("/organizer/{organizerId:guid}", async (
@@ -378,9 +372,9 @@ public static class EventsModule
             HttpContext ctx,
             CancellationToken ct) =>
         {
-            if (!IsAdmin(ctx))
+            if (!ctx.User.IsAdmin())
             {
-                if (!TryGetOrganizerId(ctx, out var currentUserId))
+                if (!ctx.User.TryGetUserId(out var currentUserId))
                     return Results.Problem("Không xác định được danh tính Organizer.", statusCode: 401);
 
                 if (currentUserId != organizerId)
@@ -389,7 +383,7 @@ public static class EventsModule
 
             var result = await handler.HandleAsync(organizerId, ct);
             return result.ToHttpResult();
-        }).RequireAuthorization(p => p.RequireRole(OrganizerRole, AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Organizer, AppRoles.Admin));
 
         // GET /api/reports/events/admin?from=...&to=...
         reports.MapGet("/admin", async (
@@ -400,29 +394,9 @@ public static class EventsModule
         {
             var result = await handler.HandleAsync(from, to, ct);
             return result.ToHttpResult();
-        }).RequireAuthorization(p => p.RequireRole(AdminRole));
+        }).RequireAuthorization(p => p.RequireRole(AppRoles.Admin));
 
         return app;
-    }
-
-    private static bool TryGetOrganizerId(HttpContext ctx, out Guid organizerId)
-    {
-        organizerId = Guid.Empty;
-
-        // Lấy từ JWT claims (NameIdentifier, sub, id)
-        var claim = ctx.User.FindFirst(ClaimTypes.NameIdentifier)?.Value
-                    ?? ctx.User.FindFirst("sub")?.Value
-                    ?? ctx.User.FindFirst("id")?.Value;
-
-        if (!string.IsNullOrEmpty(claim) && Guid.TryParse(claim, out organizerId))
-            return true;
-
-        return false;
-    }
-
-    private static bool IsAdmin(HttpContext ctx)
-    {
-        return ctx.User.IsInRole(AdminRole);
     }
 }
 

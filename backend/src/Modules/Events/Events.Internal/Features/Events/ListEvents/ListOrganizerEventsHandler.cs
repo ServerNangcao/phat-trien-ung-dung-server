@@ -1,6 +1,7 @@
 using Events.Internal.Domain;
 using Events.Internal.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Ticketing.Infrastructure.Core;
 using Ticketing.SharedKernel;
 
 namespace Events.Internal.Features.Events.ListEvents;
@@ -59,10 +60,7 @@ internal sealed class ListOrganizerEventsHandler(EventsDbContext db)
 
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            var escapedSearch = query.Search
-                .Replace(@"\", @"\\")
-                .Replace("%", @"\%")
-                .Replace("_", @"\_");
+            var escapedSearch = PostgresLikeHelper.EscapePattern(query.Search);
             q = q.Where(e => EF.Functions.ILike(e.Title, $"%{escapedSearch}%") || EF.Functions.ILike(e.Slug, $"%{escapedSearch}%"));
         }
 

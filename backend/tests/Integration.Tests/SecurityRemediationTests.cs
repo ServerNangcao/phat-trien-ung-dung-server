@@ -155,11 +155,11 @@ public class SecurityRemediationTests : IDisposable
         var adminUser = MakePrincipal(Guid.NewGuid(), "Admin");
         var customerUser = MakePrincipal(customerId, "Customer");
 
-        Assert.True(await CheckInModule.CanAccessEventForCheckInAsync(staffAssignedUser, assignedStaffId, ev.Id, eventsApi, CancellationToken.None));
-        Assert.False(await CheckInModule.CanAccessEventForCheckInAsync(staffUnassignedUser, unassignedStaffId, ev.Id, eventsApi, CancellationToken.None));
-        Assert.False(await CheckInModule.CanAccessEventForCheckInAsync(ownerOrganizerUser, organizerId, ev.Id, eventsApi, CancellationToken.None));
-        Assert.False(await CheckInModule.CanAccessEventForCheckInAsync(adminUser, Guid.NewGuid(), ev.Id, eventsApi, CancellationToken.None));
-        Assert.False(await CheckInModule.CanAccessEventForCheckInAsync(customerUser, customerId, ev.Id, eventsApi, CancellationToken.None));
+        Assert.True(await CheckInEndpoints.CanAccessEventForCheckInAsync(staffAssignedUser, assignedStaffId, ev.Id, eventsApi, CancellationToken.None));
+        Assert.False(await CheckInEndpoints.CanAccessEventForCheckInAsync(staffUnassignedUser, unassignedStaffId, ev.Id, eventsApi, CancellationToken.None));
+        Assert.False(await CheckInEndpoints.CanAccessEventForCheckInAsync(ownerOrganizerUser, organizerId, ev.Id, eventsApi, CancellationToken.None));
+        Assert.False(await CheckInEndpoints.CanAccessEventForCheckInAsync(adminUser, Guid.NewGuid(), ev.Id, eventsApi, CancellationToken.None));
+        Assert.False(await CheckInEndpoints.CanAccessEventForCheckInAsync(customerUser, customerId, ev.Id, eventsApi, CancellationToken.None));
     }
 
     [Fact]
@@ -297,7 +297,7 @@ public class SecurityRemediationTests : IDisposable
 
         // Attacker cannot create an order for another user's reservation
         var attackerContext = new DefaultHttpContext { User = MakePrincipal(attackerId, "Customer") };
-        var attackerResult = await OrdersModule.CreateOrderAsync(
+        var attackerResult = await OrderEndpoints.CreateOrderAsync(
             attackerContext,
             new CheckoutOrderRequest(reservation.Id, "Attacker", "attacker@example.com"),
             _ordersDb,
@@ -307,7 +307,7 @@ public class SecurityRemediationTests : IDisposable
 
         // Owner creates Pending order (no tickets issued yet)
         var ownerContext = new DefaultHttpContext { User = MakePrincipal(customerId, "Customer") };
-        var createResult = await OrdersModule.CreateOrderAsync(
+        var createResult = await OrderEndpoints.CreateOrderAsync(
             ownerContext,
             new CheckoutOrderRequest(reservation.Id, "Owner", "owner@example.com"),
             _ordersDb,
@@ -320,13 +320,13 @@ public class SecurityRemediationTests : IDisposable
 
         // Confirm mock disabled outside Simulated mode
         var disabledConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Payment:Mode"] = "" }).Build();
-        var disabledResult = await OrdersModule.ConfirmMockOrderPaymentAsync(
+        var disabledResult = await OrderEndpoints.ConfirmMockOrderPaymentAsync(
             pendingOrder.Id, ownerContext, disabledConfig, _ordersDb, ticketing, eventsApi, CancellationToken.None);
         Assert.Equal(StatusCodes.Status403Forbidden, Assert.IsAssignableFrom<IStatusCodeHttpResult>(disabledResult).StatusCode);
 
         // Confirm mock succeeds in Simulated mode -> Reservation Confirmed + Order Paid + 2 Tickets issued
         var simConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Payment:Mode"] = "Simulated" }).Build();
-        var confirmResult = await OrdersModule.ConfirmMockOrderPaymentAsync(
+        var confirmResult = await OrderEndpoints.ConfirmMockOrderPaymentAsync(
             pendingOrder.Id, ownerContext, simConfig, _ordersDb, ticketing, eventsApi, CancellationToken.None);
         Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(confirmResult).StatusCode);
 
@@ -350,7 +350,7 @@ public class SecurityRemediationTests : IDisposable
         var reservation = await ticketing.ReserveAsync(customerId, eventId, tier.Id, 3, Guid.NewGuid().ToString("N"));
         var ownerContext = new DefaultHttpContext { User = MakePrincipal(customerId, "Customer") };
 
-        await OrdersModule.CreateOrderAsync(
+        await OrderEndpoints.CreateOrderAsync(
             ownerContext,
             new CheckoutOrderRequest(reservation.Id, "Owner", "owner@example.com"),
             _ordersDb,
@@ -358,7 +358,7 @@ public class SecurityRemediationTests : IDisposable
             CancellationToken.None);
 
         var order = await _ordersDb.Orders.SingleAsync(o => o.ReservationId == reservation.Id);
-        var cancelResult = await OrdersModule.CancelPendingOrderAsync(order.Id, ownerContext, _ordersDb, ticketing, CancellationToken.None);
+        var cancelResult = await OrderEndpoints.CancelPendingOrderAsync(order.Id, ownerContext, _ordersDb, ticketing, CancellationToken.None);
         Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(cancelResult).StatusCode);
 
         await _ordersDb.Entry(order).ReloadAsync();
@@ -383,7 +383,7 @@ public class SecurityRemediationTests : IDisposable
         var reservation = await ticketing.ReserveAsync(customerId, eventId, tier.Id, 1, Guid.NewGuid().ToString("N"));
         var ownerContext = new DefaultHttpContext { User = MakePrincipal(customerId, "Customer") };
 
-        await OrdersModule.CreateOrderAsync(
+        await OrderEndpoints.CreateOrderAsync(
             ownerContext,
             new CheckoutOrderRequest(reservation.Id, "Nguyễn Minh Anh", "minhanh@example.com"),
             _ordersDb,
@@ -391,7 +391,7 @@ public class SecurityRemediationTests : IDisposable
             CancellationToken.None);
 
         var order = await _ordersDb.Orders.SingleAsync(o => o.ReservationId == reservation.Id);
-        var detailResult = await OrdersModule.GetOrderDetailAsync(
+        var detailResult = await OrderEndpoints.GetOrderDetailAsync(
             order.Id,
             ownerContext,
             _ordersDb,
@@ -499,14 +499,14 @@ public class SecurityRemediationTests : IDisposable
         bodyOnlyContext.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(bodyJson));
         bodyOnlyContext.Request.ContentType = "application/json";
 
-        var bodyOnlyResult = await IdentityEndpoints.RefreshAsync(bodyOnlyContext, jwtService);
+        var bodyOnlyResult = await AuthEndpoints.RefreshAsync(bodyOnlyContext, jwtService);
         Assert.Equal(StatusCodes.Status401Unauthorized, Assert.IsAssignableFrom<IStatusCodeHttpResult>(bodyOnlyResult).StatusCode);
 
         // Sending refresh token in cookie succeeds, sets rotated cookie, and omits refreshToken in JSON
         var cookieContext = new DefaultHttpContext();
         cookieContext.Request.Headers.Cookie = $"{IdentityEndpoints.RefreshTokenCookieName}={Uri.EscapeDataString(rawRefresh)}";
 
-        var okResult = await IdentityEndpoints.RefreshAsync(cookieContext, jwtService);
+        var okResult = await AuthEndpoints.RefreshAsync(cookieContext, jwtService);
         var okObject = Assert.IsType<Ok<AuthResponse>>(okResult);
         Assert.NotNull(okObject.Value);
         Assert.Null(okObject.Value.RefreshToken);
@@ -529,7 +529,7 @@ public class SecurityRemediationTests : IDisposable
         prodContext.Request.IsHttps = false;
         prodContext.Request.Headers.Cookie = $"{IdentityEndpoints.RefreshTokenCookieName}={secondRefresh}";
 
-        var prodResult = await IdentityEndpoints.RefreshAsync(prodContext, jwtService);
+        var prodResult = await AuthEndpoints.RefreshAsync(prodContext, jwtService);
         Assert.IsType<Ok<AuthResponse>>(prodResult);
         var prodCookie = prodContext.Response.Headers.SetCookie.ToString();
         Assert.Contains("; secure", prodCookie, StringComparison.OrdinalIgnoreCase);
@@ -601,14 +601,14 @@ public class SecurityRemediationTests : IDisposable
         var userManager = new StubIdentityUserManager(user);
         var profileCtx = new DefaultHttpContext { User = MakePrincipal(user.Id, "Customer") };
 
-        var invalidPhoneResult = await IdentityEndpoints.UpdateProfileAsync(
+        var invalidPhoneResult = await ProfileEndpoints.UpdateProfileAsync(
             new UpdateProfileRequest("Valid Name", "not-a-phone!@#"),
             validator,
             profileCtx,
             userManager);
         Assert.Equal(StatusCodes.Status422UnprocessableEntity, Assert.IsAssignableFrom<IStatusCodeHttpResult>(invalidPhoneResult).StatusCode);
 
-        var validProfileResult = await IdentityEndpoints.UpdateProfileAsync(
+        var validProfileResult = await ProfileEndpoints.UpdateProfileAsync(
             new UpdateProfileRequest("  Updated Name  ", " 0901234567 "),
             validator,
             profileCtx,
@@ -633,7 +633,7 @@ public class SecurityRemediationTests : IDisposable
             new Claim(ClaimTypes.Email, "verified@example.com")
         ], "TestAuth"));
 
-        var orderRes = await OrdersModule.CreateOrderAsync(
+        var orderRes = await OrderEndpoints.CreateOrderAsync(
             new DefaultHttpContext { User = jwtEmailPrincipal },
             new CheckoutOrderRequest(res1.Id, "Buyer", "spoofed@attacker.test"),
             _ordersDb,
@@ -644,7 +644,7 @@ public class SecurityRemediationTests : IDisposable
         Assert.Equal("verified@example.com", createdOrder.CustomerEmail);
 
         var res2 = await ticketing.ReserveAsync(customerId, eventId, tier.Id, 1, Guid.NewGuid().ToString("N"));
-        var badEmailRes = await OrdersModule.CreateOrderAsync(
+        var badEmailRes = await OrderEndpoints.CreateOrderAsync(
             new DefaultHttpContext { User = MakePrincipal(customerId, "Customer") },
             new CheckoutOrderRequest(res2.Id, "Buyer", "invalid-email-address"),
             _ordersDb,

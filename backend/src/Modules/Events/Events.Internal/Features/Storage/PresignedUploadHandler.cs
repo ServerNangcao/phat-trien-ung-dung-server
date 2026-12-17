@@ -6,6 +6,18 @@ using Ticketing.SharedKernel;
 
 namespace Events.Internal.Features.Storage;
 
+internal static class CoverImagePolicy
+{
+    public const long MaxCoverImageBytes = 5 * 1024 * 1024;
+
+    public static readonly HashSet<string> AllowedContentTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+    };
+}
+
 /// <summary>
 /// Handler tạo Presigned URL để client upload ảnh bìa trực tiếp lên Cloudflare R2 / MinIO.
 /// Flow:
@@ -17,22 +29,15 @@ internal sealed class GetUploadPresignedUrlHandler(
     EventsDbContext db,
     IR2StorageService storageService)
 {
-    private static readonly HashSet<string> AllowedContentTypes =
-    [
-        "image/jpeg",
-        "image/png",
-        "image/webp"
-    ];
-
     public async Task<Result<PresignedUploadResponse>> HandleAsync(
         Guid eventId,
         Guid organizerId,
         string contentType,
         CancellationToken cancellationToken = default)
     {
-        if (!AllowedContentTypes.Contains(contentType.ToLowerInvariant()))
+        if (!CoverImagePolicy.AllowedContentTypes.Contains(contentType))
             return Result.Validation<PresignedUploadResponse>(
-                $"Content-Type không hợp lệ. Chỉ chấp nhận: {string.Join(", ", AllowedContentTypes)}.");
+                $"Content-Type không hợp lệ. Chỉ chấp nhận: {string.Join(", ", CoverImagePolicy.AllowedContentTypes)}.");
 
         var @event = await db.Events
             .FirstOrDefaultAsync(e => e.Id == eventId, cancellationToken);
@@ -74,13 +79,7 @@ internal sealed class ConfirmCoverImageUploadHandler(
     IEventsCacheService? cache = null,
     IR2StorageService? storageService = null)
 {
-    internal const long MaxCoverImageBytes = 5 * 1024 * 1024;
-    private static readonly HashSet<string> AllowedContentTypes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "image/jpeg",
-        "image/png",
-        "image/webp"
-    };
+    internal const long MaxCoverImageBytes = CoverImagePolicy.MaxCoverImageBytes;
 
     public async Task<Result> HandleAsync(
         Guid eventId,
@@ -132,7 +131,7 @@ internal sealed class ConfirmCoverImageUploadHandler(
             }
 
             if (!string.IsNullOrWhiteSpace(metadata.ContentType) &&
-                !AllowedContentTypes.Contains(metadata.ContentType))
+                !CoverImagePolicy.AllowedContentTypes.Contains(metadata.ContentType))
             {
                 await storageService.DeleteObjectAsync(normalizedKey, cancellationToken);
                 return Result.Validation("Định dạng ảnh bìa không được hỗ trợ.");

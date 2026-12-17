@@ -109,10 +109,7 @@ public static class IdentityModule
 
     internal static async Task ValidateAccessTokenPrincipalAsync(TokenValidatedContext context)
     {
-        var sub = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
-                  ?? context.Principal?.FindFirstValue("sub");
-
-        if (!Guid.TryParse(sub, out var userId) || userId == Guid.Empty)
+        if (!context.Principal.TryGetUserId(out var userId))
         {
             context.Fail("Token không hợp lệ.");
             return;

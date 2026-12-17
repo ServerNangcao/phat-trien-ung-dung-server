@@ -243,7 +243,7 @@ public sealed class EventsModuleApiAndTicketsTests : IDisposable
         };
 
         // Act 1: 200 <= 350 -> 201 Created
-        var firstResult = await TicketingModule.CreateTicketTypeAsync(
+        var firstResult = await TicketTypeEndpoints.CreateTicketTypeAsync(
             context,
             ev.Id,
             new CreateTicketTypeRequest("Standard", 250_000m, 200, 4),
@@ -255,7 +255,7 @@ public sealed class EventsModuleApiAndTicketsTests : IDisposable
         Assert.Equal(StatusCodes.Status201Created, firstStatus.StatusCode);
 
         // Act 2: 200 + 200 = 400 > 350 -> 400 BadRequest
-        var overResult = await TicketingModule.CreateTicketTypeAsync(
+        var overResult = await TicketTypeEndpoints.CreateTicketTypeAsync(
             context,
             ev.Id,
             new CreateTicketTypeRequest("VIP", 500_000m, 200, 4),
@@ -316,7 +316,7 @@ public sealed class EventsModuleApiAndTicketsTests : IDisposable
         };
 
         // Act
-        var cancelledResult = await TicketingModule.CreateTicketTypeAsync(
+        var cancelledResult = await TicketTypeEndpoints.CreateTicketTypeAsync(
             context,
             cancelledEvent.Id,
             new CreateTicketTypeRequest("Standard", 200_000m, 50, 4),
@@ -324,7 +324,7 @@ public sealed class EventsModuleApiAndTicketsTests : IDisposable
             eventsApi,
             CancellationToken.None);
 
-        var rejectedResult = await TicketingModule.CreateTicketTypeAsync(
+        var rejectedResult = await TicketTypeEndpoints.CreateTicketTypeAsync(
             context,
             rejectedEvent.Id,
             new CreateTicketTypeRequest("Standard", 200_000m, 50, 4),

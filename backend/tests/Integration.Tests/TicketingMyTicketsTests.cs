@@ -73,7 +73,7 @@ public class TicketingMyTicketsTests : IDisposable
         var service = new TicketingService(db, new QrSigner(QrKey), NullLogger<TicketingService>.Instance);
         var context = CreateHttpContext(); // No sub claim
 
-        var result = await TicketingModule.GetMyTicketsAsync(context, service, CancellationToken.None);
+        var result = await TicketEndpoints.GetMyTicketsAsync(context, service, CancellationToken.None);
 
         var unauthorizedResult = Assert.IsType<UnauthorizedHttpResult>(result);
         Assert.Equal(StatusCodes.Status401Unauthorized, unauthorizedResult.StatusCode);
@@ -109,7 +109,7 @@ public class TicketingMyTicketsTests : IDisposable
 
         var contextA = CreateHttpContext(customerA.ToString());
 
-        var result = await TicketingModule.GetMyTicketsAsync(contextA, service, CancellationToken.None);
+        var result = await TicketEndpoints.GetMyTicketsAsync(contextA, service, CancellationToken.None);
 
         var statusResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
         Assert.Equal(StatusCodes.Status200OK, statusResult.StatusCode);
@@ -134,7 +134,7 @@ public class TicketingMyTicketsTests : IDisposable
         var customerC = Guid.NewGuid();
         var contextC = CreateHttpContext(customerC.ToString());
 
-        var result = await TicketingModule.GetMyTicketsAsync(contextC, service, CancellationToken.None);
+        var result = await TicketEndpoints.GetMyTicketsAsync(contextC, service, CancellationToken.None);
 
         var statusResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
         Assert.Equal(StatusCodes.Status200OK, statusResult.StatusCode);
@@ -162,13 +162,13 @@ public class TicketingMyTicketsTests : IDisposable
         // 1. Customer B gọi lấy QR của Customer A -> 403 Forbidden
         var customerB = Guid.NewGuid();
         var contextB = CreateHttpContext(customerB.ToString());
-        var resultB = await TicketingModule.GetTicketQrImageAsync(contextB, ticketA.Id, db, CancellationToken.None);
+        var resultB = await TicketEndpoints.GetTicketQrImageAsync(contextB, ticketA.Id, db, CancellationToken.None);
         Assert.IsType<ForbidHttpResult>(resultB);
 
         // 2. Staff (không phải chủ vé) gọi lấy QR của Customer A -> 403 Forbidden
         var staffId = Guid.NewGuid();
         var contextStaff = CreateHttpContext(staffId.ToString(), role: "Staff");
-        var resultStaff = await TicketingModule.GetTicketQrImageAsync(contextStaff, ticketA.Id, db, CancellationToken.None);
+        var resultStaff = await TicketEndpoints.GetTicketQrImageAsync(contextStaff, ticketA.Id, db, CancellationToken.None);
         Assert.IsType<ForbidHttpResult>(resultStaff);
     }
 
@@ -193,7 +193,7 @@ public class TicketingMyTicketsTests : IDisposable
 
         // 1. Owner gọi
         var contextA = CreateHttpContext(customerA.ToString());
-        var resultA = await TicketingModule.GetTicketQrImageAsync(contextA, ticketA.Id, db, CancellationToken.None);
+        var resultA = await TicketEndpoints.GetTicketQrImageAsync(contextA, ticketA.Id, db, CancellationToken.None);
         var fileResultA = Assert.IsType<FileContentHttpResult>(resultA);
         Assert.Equal("image/png", fileResultA.ContentType);
         Assert.False(fileResultA.FileContents.IsEmpty);
@@ -201,7 +201,7 @@ public class TicketingMyTicketsTests : IDisposable
         // 2. Admin gọi
         var adminId = Guid.NewGuid();
         var contextAdmin = CreateHttpContext(adminId.ToString(), role: "Admin");
-        var resultAdmin = await TicketingModule.GetTicketQrImageAsync(contextAdmin, ticketA.Id, db, CancellationToken.None);
+        var resultAdmin = await TicketEndpoints.GetTicketQrImageAsync(contextAdmin, ticketA.Id, db, CancellationToken.None);
         var fileResultAdmin = Assert.IsType<FileContentHttpResult>(resultAdmin);
         Assert.Equal("image/png", fileResultAdmin.ContentType);
         Assert.False(fileResultAdmin.FileContents.IsEmpty);
@@ -213,7 +213,7 @@ public class TicketingMyTicketsTests : IDisposable
         using var db = new TicketingDbContext(_options);
         var context = CreateHttpContext(); // No sub claim
 
-        var result = await TicketingModule.GetTicketQrImageAsync(context, Guid.NewGuid(), db, CancellationToken.None);
+        var result = await TicketEndpoints.GetTicketQrImageAsync(context, Guid.NewGuid(), db, CancellationToken.None);
 
         var unauthorizedResult = Assert.IsType<UnauthorizedHttpResult>(result);
         Assert.Equal(StatusCodes.Status401Unauthorized, unauthorizedResult.StatusCode);
@@ -236,7 +236,7 @@ public class TicketingMyTicketsTests : IDisposable
         await db.SaveChangesAsync();
 
         var contextA = CreateHttpContext(customerA.ToString());
-        var result = await TicketingModule.GetTicketQrImageAsync(contextA, ticketA.Id, db, CancellationToken.None);
+        var result = await TicketEndpoints.GetTicketQrImageAsync(contextA, ticketA.Id, db, CancellationToken.None);
 
         var statusResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
         Assert.Equal(StatusCodes.Status409Conflict, statusResult.StatusCode);

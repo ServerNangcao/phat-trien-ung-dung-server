@@ -118,7 +118,7 @@ public sealed class OrderExpiryTests : IDisposable
     [InlineData(OrderStatus.PaidAfterExpiry, "Refunded")]
     public void MapPaymentStatus_ShouldDistinguishExpiredAndCancelledFromPending(string orderStatus, string expected)
     {
-        Assert.Equal(expected, OrdersModule.MapPaymentStatus(orderStatus));
+        Assert.Equal(expected, OrderFormatting.MapPaymentStatus(orderStatus));
     }
 
     private ServiceProvider BuildServiceProvider(ITicketingModuleApi ticketingApi)

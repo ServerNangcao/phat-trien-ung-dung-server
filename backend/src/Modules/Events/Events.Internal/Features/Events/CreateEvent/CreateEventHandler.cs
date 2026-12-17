@@ -2,6 +2,7 @@ using Events.Internal.Domain;
 using Events.Internal.Infrastructure;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
+using Ticketing.Infrastructure.Core;
 using Ticketing.SharedKernel;
 
 namespace Events.Internal.Features.Events.CreateEvent;
@@ -16,9 +17,8 @@ internal sealed class CreateEventHandler(
         CancellationToken cancellationToken = default)
     {
         // Validate
-        var validation = await validator.ValidateAsync(request, cancellationToken);
-        if (!validation.IsValid)
-            return Result.Validation<Guid>(string.Join("; ", validation.Errors.Select(e => e.ErrorMessage)));
+        if (await validator.ValidateOrNullAsync<CreateEventRequest, Guid>(request, cancellationToken) is { } validationError)
+            return validationError;
 
         // Kiểm tra Category tồn tại
         var categoryExists = await db.Categories
